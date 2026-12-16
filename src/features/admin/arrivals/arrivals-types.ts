@@ -2,6 +2,6 @@ import type { LeadLineItem, LeadListItem } from "@/features/admin/leads/lead-lis
 
 export type ArrivalDateStat = { date: string; count: number };
 
-export type ArrivalDayLead = LeadListItem & {
+export type ArrivalDayLead = Omit<LeadListItem, "items"> & {
   items: LeadLineItem[];
 };
