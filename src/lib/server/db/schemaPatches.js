@@ -25,6 +25,8 @@ let doorOptionModuleTablesEnsured = false;
 let homeProductSectionTablesEnsured = false;
 let doorOfWeekTablesEnsured = false;
 let doorOfWeekTablesEnsurePromise = null;
+let homeInStockTablesEnsured = false;
+let homeInStockTablesEnsurePromise = null;
 let testimonialTablesEnsured = false;
 let homeFactoryLogoTablesEnsured = false;
 let vkSyncTablesEnsured = false;
@@ -807,6 +809,61 @@ const ensureDoorOfWeekTables = async () => {
   await doorOfWeekTablesEnsurePromise;
 };
 
+const ensureHomeInStockTables = async () => {
+  if (homeInStockTablesEnsured) return;
+  if (!homeInStockTablesEnsurePromise) {
+    homeInStockTablesEnsurePromise = (async () => {
+      await query(`
+        CREATE TABLE IF NOT EXISTS home_in_stock_settings (
+          section_code TEXT PRIMARY KEY,
+          is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+          product_limit INTEGER NOT NULL DEFAULT 4,
+          title TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          CONSTRAINT home_in_stock_settings_section_check
+            CHECK (section_code IN ('entry', 'interior')),
+          CONSTRAINT home_in_stock_settings_limit_check
+            CHECK (product_limit >= 1 AND product_limit <= 48)
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS home_in_stock_products (
+          id BIGSERIAL PRIMARY KEY,
+          section_code TEXT NOT NULL,
+          product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          CONSTRAINT home_in_stock_products_section_check
+            CHECK (section_code IN ('entry', 'interior'))
+        )
+      `);
+      await query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_home_in_stock_products_section_product
+        ON home_in_stock_products(section_code, product_id)
+      `);
+      await query(`
+        CREATE INDEX IF NOT EXISTS idx_home_in_stock_products_sort
+        ON home_in_stock_products(section_code, sort_order, id)
+      `);
+      await query(`
+        INSERT INTO home_in_stock_settings (section_code, is_enabled, product_limit, title)
+        VALUES ('entry', FALSE, 4, 'Входные двери в наличии')
+        ON CONFLICT (section_code) DO NOTHING
+      `);
+      await query(`
+        INSERT INTO home_in_stock_settings (section_code, is_enabled, product_limit, title)
+        VALUES ('interior', FALSE, 4, 'Межкомнатные двери в наличии')
+        ON CONFLICT (section_code) DO NOTHING
+      `);
+      homeInStockTablesEnsured = true;
+    })().catch((error) => {
+      homeInStockTablesEnsurePromise = null;
+      throw error;
+    });
+  }
+  await homeInStockTablesEnsurePromise;
+};
+
 const ensureVkSyncTables = async () => {
   if (vkSyncTablesEnsured) return;
   if (!vkSyncTablesEnsurePromise) {
@@ -1229,6 +1286,7 @@ module.exports = {
   ensureDoorOptionModuleTables,
   ensureHomeProductSectionTables,
   ensureDoorOfWeekTables,
+  ensureHomeInStockTables,
   ensureTestimonialTables,
   ensureHomeFactoryLogoTables,
   ensureVkSyncTables,

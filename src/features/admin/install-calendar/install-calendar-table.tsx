@@ -67,88 +67,159 @@ export function InstallCalendarTable({
         rows.length === 0 ? (
           <AdminEmptyState title="За этот месяц записей нет" />
         ) : (
-          <AdminTable className="overflow-hidden" tableClassName="w-full table-fixed">
-            <AdminTableHead>
-              <AdminTableRow>
-                <AdminTableCell header className="w-[7rem]">
-                  Тип
-                </AdminTableCell>
-                <AdminTableCell header className="w-[8rem]">
-                  Дата
-                </AdminTableCell>
-                <AdminTableCell header className="w-[7rem]">
-                  № договора
-                </AdminTableCell>
-                <AdminTableCell header className="w-[11rem]">
-                  Клиент
-                </AdminTableCell>
-                <AdminTableCell header className="w-[9rem]">
-                  Телефон
-                </AdminTableCell>
-                <AdminTableCell header className="w-[14rem]">
-                  Адрес
-                </AdminTableCell>
-                <AdminTableCell header className="w-[8rem]">
-                  Бригада
-                </AdminTableCell>
-                <AdminTableCell header className="w-[12rem]">
-                  Краткое описание
-                </AdminTableCell>
-                <AdminTableCell header className="w-[16rem]">
-                  Спецификация
-                </AdminTableCell>
-                <AdminTableCell header className="w-[12rem]">
-                  Заметки
-                </AdminTableCell>
-                <AdminTableCell header className="w-[6.5rem]" />
-              </AdminTableRow>
-            </AdminTableHead>
-            <AdminTableBody>
+          <>
+            <ul className="space-y-3 md:hidden">
               {rows.map((job) => (
-                <AdminTableRow key={job.id} className="h-12">
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2 font-medium">
-                    <CellText value={kindLabel(job.kind)} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText
-                      value={formatUpcomingDateLabel(job.installDate, job.installEndDate)}
-                    />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.orderNumber} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.customerName} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.phone} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.address} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.kind === "install" ? job.brigadeName : ""} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.doorsSummary} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.specification} />
-                  </AdminTableCell>
-                  <AdminTableCell className="max-w-0 overflow-hidden py-2">
-                    <CellText value={job.notes} />
-                  </AdminTableCell>
-                  <AdminTableCell className="overflow-hidden py-2 text-right">
-                    <Button type="button" variant="outline" size="sm" onClick={() => onOpenJob(job)}>
-                      Открыть
-                    </Button>
-                  </AdminTableCell>
-                </AdminTableRow>
+                <li
+                  key={job.id}
+                  className="rounded-lg border border-admin-border bg-white p-4 shadow-sm"
+                >
+                  <div className="mb-2 flex items-start justify-between gap-2">
+                    <LinkPill kind={job.kind} />
+                    <span className="text-xs text-admin-text-muted">
+                      {formatUpcomingDateLabel(job.installDate, job.installEndDate)}
+                    </span>
+                  </div>
+                  <dl className="grid gap-2 text-sm">
+                    <Row label="№ договора" value={job.orderNumber} />
+                    <Row label="Клиент" value={job.customerName} />
+                    <Row label="Телефон" value={job.phone} />
+                    <Row label="Адрес" value={job.address} multiline />
+                    {job.kind === "install" ? (
+                      <Row label="Бригада" value={job.brigadeName} />
+                    ) : null}
+                    <Row label="Описание" value={job.doorsSummary} multiline />
+                  </dl>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3 w-full"
+                    onClick={() => onOpenJob(job)}
+                  >
+                    Открыть
+                  </Button>
+                </li>
               ))}
-            </AdminTableBody>
-          </AdminTable>
+            </ul>
+
+            <AdminTable
+              className="hidden md:block"
+              bleedOnMobile
+              minWidth="72rem"
+            >
+              <AdminTableHead>
+                <AdminTableRow>
+                  <AdminTableCell header className="w-[7rem]">
+                    Тип
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[8rem]">
+                    Дата
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[7rem]">
+                    № договора
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[11rem]">
+                    Клиент
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[9rem]">
+                    Телефон
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[14rem]">
+                    Адрес
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[8rem]">
+                    Бригада
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[12rem]">
+                    Краткое описание
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[16rem]">
+                    Спецификация
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[12rem]">
+                    Заметки
+                  </AdminTableCell>
+                  <AdminTableCell header className="w-[6.5rem]" />
+                </AdminTableRow>
+              </AdminTableHead>
+              <AdminTableBody>
+                {rows.map((job) => (
+                  <AdminTableRow key={job.id} className="h-12">
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2 font-medium">
+                      <CellText value={kindLabel(job.kind)} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText
+                        value={formatUpcomingDateLabel(job.installDate, job.installEndDate)}
+                      />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText value={job.orderNumber} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText value={job.customerName} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2 whitespace-nowrap">
+                      <CellText value={job.phone} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText value={job.address} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText value={job.kind === "install" ? job.brigadeName : ""} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText value={job.doorsSummary} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText value={job.specification} />
+                    </AdminTableCell>
+                    <AdminTableCell className="max-w-0 overflow-hidden py-2">
+                      <CellText value={job.notes} />
+                    </AdminTableCell>
+                    <AdminTableCell className="overflow-hidden py-2 text-right">
+                      <Button type="button" variant="outline" size="sm" onClick={() => onOpenJob(job)}>
+                        Открыть
+                      </Button>
+                    </AdminTableCell>
+                  </AdminTableRow>
+                ))}
+              </AdminTableBody>
+            </AdminTable>
+          </>
         )
       ) : null}
     </AdminCard>
+  );
+}
+
+function LinkPill({ kind }: { kind: InteriorInstallation["kind"] }) {
+  return (
+    <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-800">
+      {kindLabel(kind)}
+    </span>
+  );
+}
+
+function Row({
+  label,
+  value,
+  multiline,
+}: {
+  label: string;
+  value: string;
+  multiline?: boolean;
+}) {
+  const text = value.trim() || "—";
+  return (
+    <div>
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-admin-text-muted">
+        {label}
+      </dt>
+      <dd className={multiline ? "mt-0.5 break-words text-admin-text" : "mt-0.5 text-admin-text"}>
+        {text}
+      </dd>
+    </div>
   );
 }

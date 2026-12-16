@@ -1,6 +1,7 @@
 const catalogService = require("./catalogService");
 const homeProductSectionService = require("./homeProductSectionService");
 const doorOfWeekService = require("./doorOfWeekService");
+const homeInStockService = require("./homeInStockService");
 const portfolioService = require("./portfolioService");
 const homeFactoryLogoService = require("./homeFactoryLogoService");
 const testimonialService = require("./testimonialService");
@@ -41,17 +42,27 @@ const getHomePageData = async () => {
   const settings = await storefrontSettingsRepository.getStorefrontSettings();
   const hitsCount = Math.max(8, settings.homeHitsCardsPerRow * 2);
   const portfolioCount = settings.homePortfolioCardsPerRow;
-  const [interiorHits, entryHits, customSections, portfolioItems, factoryLogos, testimonials, catalogPages, doorOfWeekItems] =
-    await Promise.all([
-      pickTopHits("dveri-mezhkomnatnyye", hitsCount),
-      pickTopHits("vhodnye-dveri", hitsCount),
-      homeProductSectionService.listActiveSectionsWithProducts(),
-      portfolioService.listPublicPortfolio(),
-      homeFactoryLogoService.listPublicForHomepage(),
-      testimonialService.listPublicTestimonials(6),
-      catalogService.listCatalogPages(),
-      doorOfWeekService.getPublicDoorOfWeekBlocks(),
-    ]);
+  const [
+    interiorHits,
+    entryHits,
+    customSections,
+    portfolioItems,
+    factoryLogos,
+    testimonials,
+    catalogPages,
+    doorOfWeekItems,
+    inStockBlocks,
+  ] = await Promise.all([
+    pickTopHits("dveri-mezhkomnatnyye", hitsCount),
+    pickTopHits("vhodnye-dveri", hitsCount),
+    homeProductSectionService.listActiveSectionsWithProducts(),
+    portfolioService.listPublicPortfolio(),
+    homeFactoryLogoService.listPublicForHomepage(),
+    testimonialService.listPublicTestimonials(6),
+    catalogService.listCatalogPages(),
+    doorOfWeekService.getPublicDoorOfWeekBlocks(),
+    homeInStockService.getPublicHomeInStockBlocks(),
+  ]);
 
   const cardImageHeightBySlug = Object.fromEntries(
     (catalogPages || []).map((page) => [page.slug, page.cardImageHeight || "default"]),
@@ -71,6 +82,8 @@ const getHomePageData = async () => {
     homePromoCards: settings.homePromoCards,
     cardImageHeightBySlug,
     doorOfWeekItems,
+    entryInStock: inStockBlocks.entryInStock,
+    interiorInStock: inStockBlocks.interiorInStock,
   };
 };
 

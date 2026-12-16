@@ -632,7 +632,7 @@ export default function AdminFinPage() {
             title={debouncedSearch || selectedMonth ? "Ничего не найдено" : "Заявок пока нет"}
           />
         ) : (
-          <AdminTable>
+          <AdminTable bleedOnMobile minWidth="72rem">
             <AdminTableHead>
               <AdminTableRow>
                 <AdminTableCell header>Дата</AdminTableCell>

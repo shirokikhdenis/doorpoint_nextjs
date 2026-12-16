@@ -1,6 +1,126 @@
 const { query, withTransaction } = require("../db/postgres");
 const { ensureLeadTables } = require("../db/schemaPatches");
 const { computeLeadTotals, normalizeDiscountKind } = require("../domain/leadPricing");
+const { isServiceLineName } = require("../domain/interiorInstall");
+
+/** @returns {{ clause: string | null, params: unknown[], nextIndex: number }} */
+const appendLeadSearchFilter = (search, paramIndex) => {
+  const searchTerm = String(search || "").trim();
+  if (!searchTerm) {
+    return { clause: null, params: [], nextIndex: paramIndex };
+  }
+
+  const likeParam = `%${searchTerm}%`;
+  const parts = [
+    `customer_name ILIKE $${paramIndex}`,
+    `contract_number ILIKE $${paramIndex}`,
+    `phone ILIKE $${paramIndex}`,
+    `address ILIKE $${paramIndex}`,
+    `EXISTS (
+      SELECT 1
+      FROM lead_items li
+      WHERE li.lead_id = leads.id
+        AND li.name ILIKE $${paramIndex}
+    )`,
+  ];
+  const params = [likeParam];
+  let nextIndex = paramIndex + 1;
+
+  const digits = searchTerm.replace(/\D/g, "");
+  if (digits.length >= 4) {
+    parts.push(`regexp_replace(phone, '[^0-9]', '', 'g') LIKE $${nextIndex}`);
+    params.push(`%${digits}%`);
+    nextIndex += 1;
+  }
+
+  return {
+    clause: `(${parts.join(" OR ")})`,
+    params,
+    nextIndex,
+  };
+};
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY_RE = /^\d{4}-\d{2}$/;
+/** Same calendar day as «Дата» in the leads list (Moscow). */
+const leadListDateExpr = `(created_at AT TIME ZONE 'Europe/Moscow')::date`;
+
+const applyLeadListFilters = ({
+  clauses,
+  params,
+  paramIndex,
+  type,
+  status,
+  statuses,
+  excludeStatuses,
+  search,
+  dateFrom,
+  dateTo,
+  arrivalDate,
+  arrivalMissing,
+}) => {
+  let idx = paramIndex;
+
+  if (type) {
+    clauses.push(`type = $${idx}`);
+    params.push(String(type));
+    idx += 1;
+  }
+  const statusList = Array.isArray(statuses)
+    ? statuses.map((item) => String(item).trim()).filter(Boolean)
+    : status
+      ? [String(status).trim()].filter(Boolean)
+      : [];
+  if (statusList.length === 1) {
+    clauses.push(`status = $${idx}`);
+    params.push(statusList[0]);
+    idx += 1;
+  } else if (statusList.length > 1) {
+    const placeholders = statusList.map(() => `$${idx++}`).join(", ");
+    clauses.push(`status IN (${placeholders})`);
+    params.push(...statusList);
+  }
+  const excluded = Array.isArray(excludeStatuses)
+    ? excludeStatuses.map((item) => String(item).trim()).filter(Boolean)
+    : [];
+  if (excluded.length > 0) {
+    const placeholders = excluded.map(() => `$${idx++}`).join(", ");
+    clauses.push(`status NOT IN (${placeholders})`);
+    params.push(...excluded);
+  }
+  const searchFilter = appendLeadSearchFilter(search, idx);
+  if (searchFilter.clause) {
+    clauses.push(searchFilter.clause);
+    params.push(...searchFilter.params);
+    idx = searchFilter.nextIndex;
+  }
+
+  const fromKey = String(dateFrom || "").trim();
+  const toKey = String(dateTo || "").trim();
+  if (DATE_ONLY_RE.test(fromKey)) {
+    clauses.push(`${leadListDateExpr} >= $${idx}::date`);
+    params.push(fromKey);
+    idx += 1;
+  }
+  if (DATE_ONLY_RE.test(toKey)) {
+    clauses.push(`${leadListDateExpr} <= $${idx}::date`);
+    params.push(toKey);
+    idx += 1;
+  }
+
+  if (arrivalMissing) {
+    clauses.push(`arrival_date IS NULL`);
+  } else {
+    const arrivalKey = String(arrivalDate || "").trim();
+    if (DATE_ONLY_RE.test(arrivalKey)) {
+      clauses.push(`arrival_date = $${idx}::date`);
+      params.push(arrivalKey);
+      idx += 1;
+    }
+  }
+
+  return idx;
+};
 
 const leadSelectFields = `
   id,
@@ -272,49 +392,30 @@ const listLeads = async ({
   type,
   search,
   excludeStatuses,
+  dateFrom,
+  dateTo,
+  arrivalDate,
+  arrivalMissing,
 } = {}) => {
   await ensureLeadTables();
   const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
   const safeOffset = Math.max(Number(offset) || 0, 0);
   const params = [safeLimit, safeOffset];
   const clauses = [];
-  let paramIndex = 3;
-
-  if (type) {
-    clauses.push(`type = $${paramIndex}`);
-    params.push(String(type));
-    paramIndex += 1;
-  }
-  const statusList = Array.isArray(statuses)
-    ? statuses.map((item) => String(item).trim()).filter(Boolean)
-    : status
-      ? [String(status).trim()].filter(Boolean)
-      : [];
-  if (statusList.length === 1) {
-    clauses.push(`status = $${paramIndex}`);
-    params.push(statusList[0]);
-    paramIndex += 1;
-  } else if (statusList.length > 1) {
-    const placeholders = statusList.map(() => `$${paramIndex++}`).join(", ");
-    clauses.push(`status IN (${placeholders})`);
-    params.push(...statusList);
-  }
-  const excluded = Array.isArray(excludeStatuses)
-    ? excludeStatuses.map((item) => String(item).trim()).filter(Boolean)
-    : [];
-  if (excluded.length > 0) {
-    const placeholders = excluded.map(() => `$${paramIndex++}`).join(", ");
-    clauses.push(`status NOT IN (${placeholders})`);
-    params.push(...excluded);
-  }
-  const searchTerm = String(search || "").trim();
-  if (searchTerm) {
-    clauses.push(
-      `(customer_name ILIKE $${paramIndex} OR contract_number ILIKE $${paramIndex} OR phone ILIKE $${paramIndex})`,
-    );
-    params.push(`%${searchTerm}%`);
-    paramIndex += 1;
-  }
+  applyLeadListFilters({
+    clauses,
+    params,
+    paramIndex: 3,
+    type,
+    status,
+    statuses,
+    excludeStatuses,
+    search,
+    dateFrom,
+    dateTo,
+    arrivalDate,
+    arrivalMissing,
+  });
 
   const whereClause = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
 
@@ -345,6 +446,136 @@ const listLeads = async ({
   );
 
   return res.rows.map(mapLeadRow);
+};
+
+/** Distinct arrival dates in a month for calendar highlights (respects list filters except arrival). */
+const listLeadArrivalDatesInMonth = async ({
+  type,
+  status,
+  statuses,
+  excludeStatuses,
+  search,
+  dateFrom,
+  dateTo,
+  month,
+} = {}) => {
+  await ensureLeadTables();
+  const monthKey = String(month || "").trim();
+  if (!MONTH_KEY_RE.test(monthKey)) return [];
+
+  const clauses = [];
+  const params = [];
+  applyLeadListFilters({
+    clauses,
+    params,
+    paramIndex: 1,
+    type,
+    status,
+    statuses,
+    excludeStatuses,
+    search,
+    dateFrom,
+    dateTo,
+    arrivalDate: undefined,
+    arrivalMissing: false,
+  });
+
+  const monthStart = `${monthKey}-01`;
+  let paramIndex = params.length + 1;
+  clauses.push(`arrival_date IS NOT NULL`);
+  clauses.push(`arrival_date >= $${paramIndex}::date`);
+  params.push(monthStart);
+  paramIndex += 1;
+  clauses.push(`arrival_date < ($${paramIndex}::date + INTERVAL '1 month')`);
+  params.push(monthStart);
+
+  const whereClause = `WHERE ${clauses.join(" AND ")}`;
+  const res = await query(
+    `
+    SELECT arrival_date::text AS date, COUNT(*)::int AS count
+    FROM leads
+    ${whereClause}
+    GROUP BY arrival_date
+    ORDER BY arrival_date
+    `,
+    params,
+  );
+
+  return res.rows.map((row) => ({
+    date: String(row.date || "").slice(0, 10),
+    count: Number(row.count) || 0,
+  }));
+};
+
+const ARRIVALS_ORDER_TYPE = "admin_order";
+
+/** Salon orders with arrival_date, grouped by day (Приходы page). */
+const listArrivalDatesSummary = async ({ month } = {}) => {
+  await ensureLeadTables();
+  const clauses = [
+    `type = $1`,
+    `arrival_date IS NOT NULL`,
+    `status <> 'estimate'`,
+  ];
+  const params = [ARRIVALS_ORDER_TYPE];
+  let paramIndex = 2;
+  const monthKey = String(month || "").trim();
+  if (MONTH_KEY_RE.test(monthKey)) {
+    const monthStart = `${monthKey}-01`;
+    clauses.push(`arrival_date >= $${paramIndex}::date`);
+    params.push(monthStart);
+    paramIndex += 1;
+    clauses.push(`arrival_date < ($${paramIndex}::date + INTERVAL '1 month')`);
+    params.push(monthStart);
+  }
+  const whereClause = `WHERE ${clauses.join(" AND ")}`;
+  const res = await query(
+    `
+    SELECT arrival_date::text AS date, COUNT(*)::int AS count
+    FROM leads
+    ${whereClause}
+    GROUP BY arrival_date
+    ORDER BY arrival_date ASC
+    `,
+    params,
+  );
+  return res.rows.map((row) => ({
+    date: String(row.date || "").slice(0, 10),
+    count: Number(row.count) || 0,
+  }));
+};
+
+const listLeadsByArrivalDate = async (date) => {
+  await ensureLeadTables();
+  const dateKey = String(date || "").trim();
+  if (!DATE_ONLY_RE.test(dateKey)) return [];
+
+  const leadRes = await query(
+    `
+    SELECT ${leadSelectFields}
+    FROM leads
+    WHERE type = $1
+      AND arrival_date = $2::date
+      AND status <> 'estimate'
+    ORDER BY contract_number NULLS LAST, customer_name ASC, id ASC
+    `,
+    [ARRIVALS_ORDER_TYPE, dateKey],
+  );
+  const leads = leadRes.rows.map(mapLeadRow);
+  if (leads.length === 0) return [];
+
+  const lineItems = await listLeadItemsByLeadIds(leads.map((lead) => lead.id));
+  const itemsByLeadId = new Map();
+  for (const line of lineItems) {
+    const leadId = line.leadId;
+    if (!itemsByLeadId.has(leadId)) itemsByLeadId.set(leadId, []);
+    itemsByLeadId.get(leadId).push(line);
+  }
+
+  return leads.map((lead) => ({
+    ...lead,
+    items: itemsByLeadId.get(lead.id) || [],
+  }));
 };
 
 const getLeadById = async (id) => {
@@ -405,15 +636,74 @@ const updateLead = async (id, patch) => {
       }
     }
 
+    if (Array.isArray(patch.addItems) && patch.addItems.length > 0) {
+      const maxSortRes = await client.query(
+        `SELECT COALESCE(MAX(sort_order), -1) AS max FROM lead_items WHERE lead_id = $1`,
+        [numericId],
+      );
+      let sortOrder = Number(maxSortRes.rows[0]?.max) + 1;
+      for (const item of patch.addItems) {
+        await client.query(
+          `
+          INSERT INTO lead_items(
+            lead_id,
+            product_id,
+            name,
+            sku,
+            manufacturer_id,
+            color,
+            price,
+            quantity,
+            sort_order
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          `,
+          [
+            numericId,
+            item.productId,
+            item.name,
+            item.sku,
+            item.manufacturerId || "",
+            item.color,
+            item.price,
+            item.quantity,
+            sortOrder,
+          ],
+        );
+        sortOrder += 1;
+      }
+    }
+
+    if (Array.isArray(patch.deleteItemIds) && patch.deleteItemIds.length > 0) {
+      const currentItems = await selectLeadItemsByLeadId(numericId, client);
+      const byId = new Map(currentItems.map((item) => [item.id, item]));
+      for (const itemId of patch.deleteItemIds) {
+        const row = byId.get(itemId);
+        if (!row) {
+          throw new Error(`Позиция ${itemId} не найдена в заявке`);
+        }
+        if (!isServiceLineName(row.name)) {
+          throw new Error(`Удалять из заявки можно только доставку и монтаж`);
+        }
+        const deleted = await client.query(
+          `DELETE FROM lead_items WHERE id = $1 AND lead_id = $2`,
+          [itemId, numericId],
+        );
+        if (deleted.rowCount === 0) {
+          throw new Error(`Позиция ${itemId} не найдена в заявке`);
+        }
+      }
+    }
+
     if (Array.isArray(patch.items) && patch.items.length > 0) {
       for (const item of patch.items) {
         const updated = await client.query(
           `
           UPDATE lead_items
-          SET price = $1, quantity = $2
-          WHERE id = $3 AND lead_id = $4
+          SET price = $1, quantity = $2, name = $3
+          WHERE id = $4 AND lead_id = $5
           `,
-          [item.price, item.quantity, item.id, numericId],
+          [item.price, item.quantity, item.name, item.id, numericId],
         );
         if (updated.rowCount === 0) {
           throw new Error(`Позиция ${item.id} не найдена в заявке`);
@@ -422,6 +712,9 @@ const updateLead = async (id, patch) => {
     }
 
     const items = await selectLeadItemsByLeadId(numericId, client);
+    if (items.length === 0) {
+      throw new Error("В заявке должна остаться хотя бы одна позиция");
+    }
 
     const discountKind =
       patch.discountKind !== undefined ? patch.discountKind : current.discountKind;
@@ -496,7 +789,6 @@ const financeMonthExpr = `to_char(${financeDateExpr}, 'YYYY-MM')`;
 const financeYearExpr = `EXTRACT(YEAR FROM ${financeDateExpr})`;
 
 const DEFAULT_FINANCE_STATUSES = ["issued", "in_transit", "in_stock", "shipped"];
-const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Monthly revenue / purchase / profit for finance page.
@@ -624,13 +916,11 @@ const listFinanceLeads = async ({
     }
   }
 
-  const searchTerm = String(search || "").trim();
-  if (searchTerm) {
-    clauses.push(
-      `(customer_name ILIKE $${paramIndex} OR contract_number ILIKE $${paramIndex} OR phone ILIKE $${paramIndex})`,
-    );
-    params.push(`%${searchTerm}%`);
-    paramIndex += 1;
+  const searchFilter = appendLeadSearchFilter(search, paramIndex);
+  if (searchFilter.clause) {
+    clauses.push(searchFilter.clause);
+    params.push(...searchFilter.params);
+    paramIndex = searchFilter.nextIndex;
   }
 
   const whereClause = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -683,6 +973,9 @@ const listRecentContractNumbers = async ({ type = "admin_order", limit = 200 } =
 module.exports = {
   createLeadWithItems,
   listLeads,
+  listLeadArrivalDatesInMonth,
+  listArrivalDatesSummary,
+  listLeadsByArrivalDate,
   listFinanceMonthlySummary,
   listFinanceLeads,
   listLeadItemsByLeadIds,

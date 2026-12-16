@@ -293,7 +293,7 @@ export default function AdminVkSyncPage() {
         className="mb-6"
       >
         {data?.failedProducts.length ? (
-          <AdminTable>
+          <AdminTable bleedOnMobile minWidth="64rem">
             <AdminTableHead>
               <AdminTableRow>
                 <AdminTableCell header>SKU</AdminTableCell>
@@ -322,7 +322,7 @@ export default function AdminVkSyncPage() {
 
       <AdminCard title="История запусков" description={`Всего запусков: ${data?.runs.total ?? 0}`}>
         {data?.runs.items.length ? (
-          <AdminTable>
+          <AdminTable bleedOnMobile minWidth="64rem">
             <AdminTableHead>
               <AdminTableRow>
                 <AdminTableCell header>Дата</AdminTableCell>

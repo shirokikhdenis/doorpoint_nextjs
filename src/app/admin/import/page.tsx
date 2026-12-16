@@ -642,7 +642,7 @@ function MappingDialog({
         </header>
 
         <div className="min-h-0 flex-1 overflow-auto overflow-x-auto">
-          <table className="w-full min-w-[720px] table-fixed border-collapse text-left text-sm">
+          <table className="w-full min-w-[720px] table-auto border-collapse text-left text-sm">
             <thead className="sticky top-0 z-[1] bg-zinc-50 text-xs uppercase text-zinc-500">
               <tr>
                 <th className="w-[18%] px-4 py-2 align-bottom">Колонка CSV</th>

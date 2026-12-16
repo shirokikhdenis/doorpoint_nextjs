@@ -389,6 +389,15 @@ const buildScopeWhere = (filters, addParam) => {
     where.push(`p.compare_at_price > p.price`);
   }
 
+  if (Array.isArray(filters.productIds) && filters.productIds.length > 0) {
+    const numericIds = filters.productIds
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0);
+    if (numericIds.length > 0) {
+      where.push(`p.id = ANY(${addParam(numericIds)}::bigint[])`);
+    }
+  }
+
   where.push(storefrontListedProductPredicatesSql);
 
   return where;

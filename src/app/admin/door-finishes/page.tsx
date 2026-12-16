@@ -700,7 +700,7 @@ function AdminDoorFinishesContent() {
       </AdminCard>
 
       <AdminCard title="Список покрытий" className="overflow-hidden p-0">
-        <AdminTable>
+        <AdminTable bleedOnMobile minWidth="64rem">
           <AdminTableHead>
             <AdminTableRow>
               <AdminTableCell header className="w-24">

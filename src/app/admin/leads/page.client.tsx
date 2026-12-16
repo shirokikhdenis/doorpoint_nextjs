@@ -24,6 +24,20 @@ import {
   AdminTableHead,
   AdminTableRow,
 } from "@/features/admin/ui/admin-table";
+import { leadContactClipboardText } from "@/features/admin/lead-contact-clipboard";
+import {
+  LeadInvoiceNumberInput,
+  LeadMeasureNoteInput,
+  LeadProductNameInput,
+} from "@/features/admin/leads/lead-list-inputs";
+import { LeadListLineItems } from "@/features/admin/leads/lead-list-line-items";
+import type { LeadLineItem, LeadListItem } from "@/features/admin/leads/lead-list-types";
+import {
+  LeadArrivalCalendarFilter,
+  currentMonthKey,
+  type LeadArrivalDateStat,
+} from "@/features/admin/leads/lead-arrival-calendar-filter";
+import { LeadsMobileList } from "@/features/admin/leads/leads-mobile-list";
 import { LeadStatusSelect } from "@/features/admin/leads/lead-status-select";
 import { LeadScheduleCell } from "@/features/admin/leads/lead-schedule-cell";
 import { LeadScheduleSidePanel } from "@/features/admin/leads/lead-schedule-side-panel";
@@ -37,40 +51,6 @@ import {
 import { cn } from "@/lib/utils";
 
 type LeadTab = "salon" | "website" | "measure";
-
-type LeadListItem = {
-  id: number;
-  customerName: string;
-  address: string;
-  phone: string;
-  contractNumber: string;
-  contractDate: string | null;
-  clientComment: string;
-  totalPrice: number;
-  status: string;
-  arrivalDate?: string | null;
-  invoiceNumber?: string;
-  measureNote?: string;
-  firstProductName?: string;
-  firstProductItemId?: number | null;
-  installId?: number | null;
-  installDate?: string | null;
-  installEndDate?: string | null;
-  deliveryId?: number | null;
-  deliveryDate?: string | null;
-  deliveryEndDate?: string | null;
-  createdAt: string;
-  items?: Array<{ name?: string }>;
-};
-
-type LeadLineItem = {
-  id: number;
-  name: string;
-  sku?: string;
-  color?: string;
-  price: number;
-  quantity: number;
-};
 
 type SchedulePanelState = {
   leadId: number;
@@ -115,16 +95,10 @@ const formatDateTime = (value: string) => {
 };
 
 const cellPad = "px-1.5 py-1.5";
-const cellHead = cn(cellPad, "whitespace-normal break-words leading-tight");
+const cellHead = cn(cellPad, "whitespace-nowrap leading-tight");
 
 const leadScheduleLabel = (item: LeadListItem) =>
   [item.contractNumber, item.customerName].filter(Boolean).join(" · ");
-
-const leadClipboardText = (item: LeadListItem) =>
-  [item.address, item.phone, item.customerName]
-    .map((part) => String(part || "").trim())
-    .filter(Boolean)
-    .join("\n");
 
 const truncateText = (value: string, max = 80) => {
   const text = String(value || "").trim();
@@ -273,120 +247,6 @@ function LeadStatusMultiFilter({
   );
 }
 
-function LeadProductNameInput({
-  value,
-  disabled,
-  onSave,
-}: {
-  value: string;
-  disabled?: boolean;
-  onSave: (value: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-
-  useEffect(() => {
-    setDraft(value);
-  }, [value]);
-
-  return (
-    <input
-      type="text"
-      value={draft}
-      disabled={disabled}
-      maxLength={500}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        const next = draft.trim();
-        if (next !== value.trim()) onSave(next);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.currentTarget.blur();
-        }
-      }}
-      className="h-7 w-full min-w-0 rounded border border-zinc-200 bg-white px-1.5 text-xs disabled:bg-zinc-50"
-      aria-label="Наименование товара"
-      placeholder="—"
-    />
-  );
-}
-
-function LeadInvoiceNumberInput({
-  value,
-  disabled,
-  onSave,
-}: {
-  value: string;
-  disabled?: boolean;
-  onSave: (value: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-
-  useEffect(() => {
-    setDraft(value);
-  }, [value]);
-
-  return (
-    <input
-      type="text"
-      value={draft}
-      disabled={disabled}
-      maxLength={120}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        const next = draft.trim();
-        if (next !== value.trim()) onSave(next);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.currentTarget.blur();
-        }
-      }}
-      className="h-7 w-full min-w-0 rounded border border-zinc-200 bg-white px-1.5 text-xs disabled:bg-zinc-50"
-      aria-label="Комментарии"
-      placeholder="—"
-    />
-  );
-}
-
-function LeadMeasureNoteInput({
-  value,
-  disabled,
-  onSave,
-}: {
-  value: string;
-  disabled?: boolean;
-  onSave: (value: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-
-  useEffect(() => {
-    setDraft(value);
-  }, [value]);
-
-  return (
-    <input
-      type="text"
-      value={draft}
-      disabled={disabled}
-      maxLength={300}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        const next = draft.trim();
-        if (next !== value.trim()) onSave(next);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.currentTarget.blur();
-        }
-      }}
-      className="h-7 w-full min-w-0 rounded border border-zinc-200 bg-white px-1.5 text-xs disabled:bg-zinc-50"
-      aria-label="Замер"
-      placeholder="Текст замера"
-    />
-  );
-}
-
 export default function AdminLeadsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -398,6 +258,14 @@ export default function AdminLeadsPage() {
   const [hideEstimates, setHideEstimates] = useState(true);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [arrivalCalendarOpen, setArrivalCalendarOpen] = useState(false);
+  const [arrivalCalendarMonth, setArrivalCalendarMonth] = useState(currentMonthKey);
+  const [arrivalDateFilter, setArrivalDateFilter] = useState("");
+  const [arrivalNoDate, setArrivalNoDate] = useState(false);
+  const [arrivalDates, setArrivalDates] = useState<LeadArrivalDateStat[]>([]);
+  const [arrivalDatesLoading, setArrivalDatesLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -413,7 +281,7 @@ export default function AdminLeadsPage() {
   const [expandError, setExpandError] = useState("");
 
   const copyLeadContact = async (item: LeadListItem) => {
-    const text = leadClipboardText(item);
+    const text = leadContactClipboardText(item);
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -642,12 +510,35 @@ export default function AdminLeadsPage() {
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const reload = useCallback(async () => {
+  const arrivalDatesMap = useMemo(
+    () => new Map(arrivalDates.map((row) => [row.date, row.count])),
+    [arrivalDates],
+  );
+
+  const buildListQueryParams = useCallback(() => {
     const params = new URLSearchParams();
     params.set("type", tabConfig.type);
     if (statusFilter.length > 0) params.set("status", statusFilter.join(","));
     params.set("hideEstimates", hideEstimates ? "1" : "0");
     if (debouncedSearch) params.set("search", debouncedSearch);
+    if (dateFrom) params.set("dateFrom", dateFrom);
+    if (dateTo) params.set("dateTo", dateTo);
+    if (arrivalNoDate) params.set("arrivalMissing", "1");
+    else if (arrivalDateFilter) params.set("arrivalDate", arrivalDateFilter);
+    return params;
+  }, [
+    statusFilter,
+    hideEstimates,
+    debouncedSearch,
+    dateFrom,
+    dateTo,
+    arrivalNoDate,
+    arrivalDateFilter,
+    tabConfig.type,
+  ]);
+
+  const reload = useCallback(async () => {
+    const params = buildListQueryParams();
     const response = await fetch(`/api/admin/leads?${params.toString()}`);
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
@@ -655,7 +546,39 @@ export default function AdminLeadsPage() {
     }
     const payload = (await response.json()) as { items?: LeadListItem[] };
     setItems(Array.isArray(payload.items) ? payload.items : []);
-  }, [statusFilter, hideEstimates, debouncedSearch, tabConfig.type]);
+  }, [buildListQueryParams]);
+
+  useEffect(() => {
+    if (!arrivalCalendarOpen) return undefined;
+    let cancelled = false;
+    (async () => {
+      setArrivalDatesLoading(true);
+      try {
+        const params = buildListQueryParams();
+        params.set("month", arrivalCalendarMonth);
+        const response = await fetch(`/api/admin/leads/arrival-dates?${params.toString()}`);
+        if (!response.ok) return;
+        const payload = (await response.json()) as { dates?: LeadArrivalDateStat[] };
+        if (!cancelled) {
+          setArrivalDates(Array.isArray(payload.dates) ? payload.dates : []);
+        }
+      } catch {
+        if (!cancelled) setArrivalDates([]);
+      } finally {
+        if (!cancelled) setArrivalDatesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [buildListQueryParams, arrivalCalendarMonth, arrivalCalendarOpen]);
+
+  useEffect(() => {
+    setArrivalDateFilter("");
+    setArrivalNoDate(false);
+    setArrivalCalendarOpen(false);
+    setArrivalCalendarMonth(currentMonthKey());
+  }, [activeTab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -751,6 +674,7 @@ export default function AdminLeadsPage() {
   }, [showAmountColumn, showCommentColumn, showContractColumn, showProductNameColumn, showScheduleColumns]);
 
   const tableColSpan = tableColumns.length + 1;
+  const leadsTableMinWidth = showScheduleColumns ? "80rem" : showAmountColumn ? "72rem" : "64rem";
 
   return (
     <AdminPage
@@ -793,8 +717,8 @@ export default function AdminLeadsPage() {
       </div>
 
       <AdminCard contentClassName="p-3 sm:p-4">
-        <div className="mb-4 flex flex-wrap items-end gap-4">
-          <div className="min-w-[220px] flex-1">
+        <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end">
+          <div className="w-full min-w-0 flex-1 sm:max-w-md">
             <label className="mb-1 block text-sm text-zinc-600" htmlFor="lead-search">
               Поиск
             </label>
@@ -803,9 +727,35 @@ export default function AdminLeadsPage() {
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="ФИО или № договора"
+              placeholder="ФИО, договор, телефон, адрес или товар"
               className="w-full max-w-md rounded border border-zinc-200 px-3 py-2 text-sm"
             />
+          </div>
+          <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
+            <div>
+              <label className="mb-1 block text-sm text-zinc-600" htmlFor="lead-date-from">
+                Дата от
+              </label>
+              <input
+                id="lead-date-from"
+                type="date"
+                value={dateFrom}
+                onChange={(event) => setDateFrom(event.target.value)}
+                className="w-full min-w-0 rounded border border-zinc-200 px-3 py-2 text-sm sm:w-auto"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm text-zinc-600" htmlFor="lead-date-to">
+                до
+              </label>
+              <input
+                id="lead-date-to"
+                type="date"
+                value={dateTo}
+                onChange={(event) => setDateTo(event.target.value)}
+                className="w-full min-w-0 rounded border border-zinc-200 px-3 py-2 text-sm sm:w-auto"
+              />
+            </div>
           </div>
           <label className="flex items-center gap-2 self-end pb-2 text-sm text-zinc-700">
             <input
@@ -819,16 +769,62 @@ export default function AdminLeadsPage() {
           <LeadStatusMultiFilter selected={statusFilter} onChange={setStatusFilter} />
         </div>
 
+        <LeadArrivalCalendarFilter
+          open={arrivalCalendarOpen}
+          onOpenChange={setArrivalCalendarOpen}
+          month={arrivalCalendarMonth}
+          onMonthChange={setArrivalCalendarMonth}
+          datesWithArrivals={arrivalDatesMap}
+          selectedDate={arrivalDateFilter}
+          onSelectDate={(iso) => {
+            setArrivalDateFilter(iso);
+            if (iso) setArrivalCalendarMonth(iso.slice(0, 7));
+          }}
+          noArrivalDate={arrivalNoDate}
+          onNoArrivalDateChange={setArrivalNoDate}
+          loadingDates={arrivalDatesLoading}
+        />
+
         {loading ? (
           <p className="py-8 text-center text-sm text-zinc-500">Загрузка…</p>
         ) : items.length === 0 ? (
           <AdminEmptyState
-            title={debouncedSearch ? "Ничего не найдено" : "Заявок пока нет"}
+            title={
+              debouncedSearch ||
+              dateFrom ||
+              dateTo ||
+              arrivalDateFilter ||
+              arrivalNoDate
+                ? "Ничего не найдено"
+                : "Заявок пока нет"
+            }
           />
         ) : (
+          <>
+          <LeadsMobileList
+            items={items}
+            showContractColumn={showContractColumn}
+            showProductNameColumn={showProductNameColumn}
+            showAmountColumn={showAmountColumn}
+            showCommentColumn={showCommentColumn}
+            showScheduleColumns={showScheduleColumns}
+            savingId={savingId}
+            copiedLeadId={copiedLeadId}
+            expandedId={expandedId}
+            expandedItems={expandedItems}
+            expandLoadingId={expandLoadingId}
+            expandError={expandError}
+            formatDateTime={formatDateTime}
+            onCopyContact={(item) => void copyLeadContact(item)}
+            onPatch={(item, patch) => void handlePatch(item, patch)}
+            onToggleExpand={(id) => void toggleExpandLead(id)}
+            onOpenSchedule={(item, kind, jobId) => openSchedulePanel(item, kind, jobId)}
+          />
           <AdminTable
-            className="overflow-x-auto"
-            tableClassName="w-full table-fixed text-xs leading-snug"
+            className="hidden md:block"
+            bleedOnMobile
+            minWidth={leadsTableMinWidth}
+            tableClassName="text-xs leading-snug"
           >
             <AdminTableHead>
               <AdminTableRow>
@@ -878,11 +874,11 @@ export default function AdminLeadsPage() {
                       "—"
                     )}
                   </AdminTableCell>
-                  <AdminTableCell className={cn(cellPad, "break-all tabular-nums")}>
+                  <AdminTableCell className={cn(cellPad, "whitespace-nowrap tabular-nums")}>
                     {item.phone}
                   </AdminTableCell>
                   {showContractColumn ? (
-                    <AdminTableCell className={cn(cellPad, "break-all")}>
+                    <AdminTableCell className={cn(cellPad, "whitespace-nowrap")}>
                       {item.contractNumber ? (
                         <Link
                           href={`/admin/leads/${item.id}`}
@@ -994,52 +990,11 @@ export default function AdminLeadsPage() {
                 {expandedId === item.id ? (
                   <AdminTableRow className="bg-zinc-50 hover:bg-zinc-50">
                     <AdminTableCell colSpan={tableColSpan} className="px-3 py-3">
-                      {expandLoadingId === item.id ? (
-                        <p className="text-sm text-zinc-500">Загрузка позиций…</p>
-                      ) : expandError ? (
-                        <p className="text-sm text-red-600">{expandError}</p>
-                      ) : (expandedItems[item.id] || []).length === 0 ? (
-                        <p className="text-sm text-zinc-500">В заявке нет позиций</p>
-                      ) : (
-                        <div className="overflow-x-auto rounded border border-zinc-200 bg-white">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-zinc-50 text-[11px] uppercase tracking-wide text-zinc-500">
-                              <tr>
-                                <th className="px-3 py-2 font-semibold">Наименование</th>
-                                <th className="px-3 py-2 font-semibold">Артикул</th>
-                                <th className="px-3 py-2 font-semibold">Цвет</th>
-                                <th className="px-3 py-2 font-semibold text-right">Цена</th>
-                                <th className="px-3 py-2 font-semibold text-right">Кол-во</th>
-                                <th className="px-3 py-2 font-semibold text-right">Сумма</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-zinc-100">
-                              {(expandedItems[item.id] || []).map((line) => (
-                                <tr key={line.id}>
-                                  <td className="px-3 py-2 break-words text-zinc-900">
-                                    {line.name || "—"}
-                                  </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-zinc-600">
-                                    {line.sku || "—"}
-                                  </td>
-                                  <td className="px-3 py-2 break-words text-zinc-600">
-                                    {line.color || "—"}
-                                  </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right tabular-nums">
-                                    {formatPrice(line.price)}
-                                  </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right tabular-nums">
-                                    {line.quantity}
-                                  </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-medium tabular-nums">
-                                    {formatPrice(line.price * line.quantity)}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
+                      <LeadListLineItems
+                        loading={expandLoadingId === item.id}
+                        error={expandError}
+                        lines={expandedItems[item.id] || []}
+                      />
                     </AdminTableCell>
                   </AdminTableRow>
                 ) : null}
@@ -1047,6 +1002,7 @@ export default function AdminLeadsPage() {
               ))}
             </AdminTableBody>
           </AdminTable>
+          </>
         )}
       </AdminCard>
 

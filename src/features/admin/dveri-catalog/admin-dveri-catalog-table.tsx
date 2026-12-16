@@ -110,7 +110,7 @@ export function AdminDveriCatalogTable({
         </div>
 
         {detailProduct.optionCount > 0 ? (
-          <AdminTable>
+          <AdminTable bleedOnMobile minWidth="64rem">
             <AdminTableHead>
               <AdminTableRow>
                 <AdminTableCell header>Размер</AdminTableCell>
@@ -158,7 +158,7 @@ export function AdminDveriCatalogTable({
   }
 
   return (
-    <AdminTable>
+    <AdminTable bleedOnMobile minWidth="72rem">
       <AdminTableHead>
         <AdminTableRow>
           <AdminTableCell header className="hidden md:table-cell">

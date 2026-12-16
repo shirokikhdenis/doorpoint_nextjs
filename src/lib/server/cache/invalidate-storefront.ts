@@ -6,6 +6,7 @@ export type StorefrontCacheScope =
   | "promotions"
   | "home-sections"
   | "door-of-week"
+  | "home-in-stock"
   | "factories"
   | "testimonials"
   | "portfolio"
@@ -43,6 +44,11 @@ export async function invalidateStorefrontCache(scope: StorefrontCacheScope = "a
     expireTag("home-hits");
   }
 
+  if (scope === "all" || scope === "home-in-stock") {
+    expireTag("home-in-stock");
+    expireTag("home-hits");
+  }
+
   if (scope === "all" || scope === "factories") {
     expireTag("factories");
     expireTag("home-hits");
@@ -67,7 +73,7 @@ export async function invalidateStorefrontCache(scope: StorefrontCacheScope = "a
     revalidatePath("/fabriki", "layout");
   }
 
-  if (scope === "all" || scope === "products" || scope === "promotions" || scope === "home-sections" || scope === "door-of-week" || scope === "testimonials" || scope === "portfolio" || scope === "catalog-pages" || scope === "arma-photos") {
+  if (scope === "all" || scope === "products" || scope === "promotions" || scope === "home-sections" || scope === "door-of-week" || scope === "home-in-stock" || scope === "testimonials" || scope === "portfolio" || scope === "catalog-pages" || scope === "arma-photos") {
     revalidatePath("/");
   }
 

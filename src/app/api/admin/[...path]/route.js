@@ -7,6 +7,7 @@ const csvImportService = require("@/lib/server/services/csvImportService");
 const promotionService = require("@/lib/server/services/promotionService");
 const homeProductSectionService = require("@/lib/server/services/homeProductSectionService");
 const doorOfWeekService = require("@/lib/server/services/doorOfWeekService");
+const homeInStockService = require("@/lib/server/services/homeInStockService");
 const leadService = require("@/lib/server/services/leadService");
 const interiorInstallService = require("@/lib/server/services/interiorInstallService");
 const factoryStorefrontService = require("@/lib/server/services/factoryStorefrontService");
@@ -436,6 +437,45 @@ const handle = async (request, context) =>
       return json(await doorOfWeekService.getAdminPayload());
     }
 
+    if (match(path, method, "GET", "home-in-stock")) {
+      return json(await homeInStockService.getAdminPayload());
+    }
+    if (path[0] === "home-in-stock" && path.length === 2 && method === "PATCH") {
+      const result = await homeInStockService.updateSettings(path[1], body || {});
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      await invalidateStorefrontCache("home-in-stock");
+      return json(await homeInStockService.getAdminPayload());
+    }
+    if (path[0] === "home-in-stock" && path.length === 3 && path[2] === "products" && method === "POST") {
+      const result = await homeInStockService.addProduct(path[1], body?.productId);
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      await invalidateStorefrontCache("home-in-stock");
+      return json(await homeInStockService.getAdminPayload());
+    }
+    if (
+      path[0] === "home-in-stock" &&
+      path.length === 4 &&
+      path[2] === "products" &&
+      method === "DELETE"
+    ) {
+      const result = await homeInStockService.removeProduct(path[1], Number(path[3]));
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      await invalidateStorefrontCache("home-in-stock");
+      return json(await homeInStockService.getAdminPayload());
+    }
+    if (
+      path[0] === "home-in-stock" &&
+      path.length === 5 &&
+      path[2] === "products" &&
+      path[4] === "move" &&
+      method === "PATCH"
+    ) {
+      const result = await homeInStockService.moveProduct(path[1], Number(path[3]), body?.direction);
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      await invalidateStorefrontCache("home-in-stock");
+      return json(await homeInStockService.getAdminPayload());
+    }
+
     if (match(path, method, "POST", "leads", "blank")) {
       const result = await leadService.createBlankAdminOrder();
       if (!result.ok) return json({ message: result.message }, 400);
@@ -455,10 +495,25 @@ const handle = async (request, context) =>
         totals: result.totals,
       });
     }
+    if (match(path, method, "GET", "arrivals", "dates")) {
+      const result = await leadService.listArrivalDates(query);
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      return json({ dates: result.dates });
+    }
+    if (match(path, method, "GET", "arrivals", "day")) {
+      const result = await leadService.getArrivalDay(query);
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      return json({ date: result.date, leads: result.leads });
+    }
     if (match(path, method, "GET", "fin", "leads")) {
       const result = await leadService.listFinanceLeads(query);
       if (!result.ok) return json({ message: result.message }, result.status || 400);
       return json({ items: result.items });
+    }
+    if (match(path, method, "GET", "leads", "arrival-dates")) {
+      const result = await leadService.listLeadArrivalDates(query);
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      return json({ dates: result.dates });
     }
     if (match(path, method, "GET", "leads")) {
       const result = await leadService.listLeads(query);

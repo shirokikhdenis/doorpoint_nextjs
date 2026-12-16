@@ -107,7 +107,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       {mobileOpen ? (
         <button
           type="button"
-          className="fixed inset-0 z-40 bg-[var(--admin-overlay)] lg:hidden"
+          className="fixed inset-0 z-40 bg-[var(--admin-overlay)] print:hidden lg:hidden"
           aria-label="Закрыть меню"
           onClick={() => setMobileOpen(false)}
         />
@@ -115,7 +115,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-[var(--admin-sidebar-width)] flex-col border-r border-admin-border bg-admin-surface transition-transform lg:static lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 flex w-[var(--admin-sidebar-width)] flex-col border-r border-admin-border bg-admin-surface transition-transform print:hidden lg:static lg:translate-x-0",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
@@ -135,7 +135,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-admin-border bg-[var(--admin-header-bg)] px-4 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-30 flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-admin-border bg-[var(--admin-header-bg)] px-4 backdrop-blur print:hidden sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <Button
               type="button"

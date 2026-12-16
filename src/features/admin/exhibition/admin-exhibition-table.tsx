@@ -110,7 +110,7 @@ export function AdminExhibitionTable({
   const colSpan = 11;
 
   return (
-    <AdminTable>
+    <AdminTable bleedOnMobile minWidth="72rem">
       <AdminTableHead>
         <AdminTableRow>
           <AdminTableCell header className="w-10">

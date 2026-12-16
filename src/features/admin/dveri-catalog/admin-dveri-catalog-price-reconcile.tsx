@@ -94,7 +94,7 @@ function ReconcileSection({
 
       {open ? (
         <div className="border-t border-admin-border">
-          <AdminTable>
+          <AdminTable bleedOnMobile minWidth="64rem">
             <AdminTableHead>
               <AdminTableRow>
                 <AdminTableCell header>Артикул</AdminTableCell>

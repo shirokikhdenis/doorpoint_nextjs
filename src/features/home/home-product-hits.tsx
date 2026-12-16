@@ -24,6 +24,7 @@ type HomeProductHitsProps = {
   products: ProductCard[];
   sectionId?: number;
   loadMoreCount?: number;
+  enableLoadMore?: boolean;
   variant?: "default" | "muted";
   cardsPerRow?: number;
   cardImageHeight?: CatalogCardImageHeight;
@@ -46,6 +47,7 @@ export function HomeProductHits({
   products,
   sectionId,
   loadMoreCount = 8,
+  enableLoadMore = true,
   variant = "default",
   cardsPerRow = 4,
   cardImageHeight,
@@ -54,10 +56,10 @@ export function HomeProductHits({
   const [hoveredProductId, setHoveredProductId] = useState<number | null>(null);
   const [displayedProducts, setDisplayedProducts] = useState(products);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [canLoadMore, setCanLoadMore] = useState(products.length > 0);
+  const [canLoadMore, setCanLoadMore] = useState(enableLoadMore && products.length > 0);
 
   const handleShowOthers = async () => {
-    if (loadingMore || !canLoadMore) return;
+    if (!enableLoadMore || loadingMore || !canLoadMore) return;
 
     setLoadingMore(true);
     try {

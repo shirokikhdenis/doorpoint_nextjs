@@ -1,17 +1,42 @@
 import { cn } from "@/lib/utils";
 
+const MIN_WIDTH_CLASS: Record<string, string> = {
+  "64rem": "min-w-[64rem]",
+  "72rem": "min-w-[72rem]",
+  "80rem": "min-w-[80rem]",
+};
+
 export function AdminTable({
   children,
   className,
   tableClassName,
+  minWidth,
+  bleedOnMobile = false,
 }: {
   children: React.ReactNode;
   className?: string;
   tableClassName?: string;
+  /** Minimum table width for horizontal scroll (e.g. `72rem`). */
+  minWidth?: keyof typeof MIN_WIDTH_CLASS;
+  /** Edge-to-edge scroll on narrow viewports (matches AdminPage horizontal padding). */
+  bleedOnMobile?: boolean;
 }) {
+  const minWidthClass = minWidth ? MIN_WIDTH_CLASS[minWidth] : "min-w-full";
   return (
-    <div className={cn("overflow-x-auto border border-admin-border", className)}>
-      <table className={cn("min-w-full divide-y divide-admin-border text-sm", tableClassName)}>
+    <div
+      className={cn(
+        "overflow-x-auto border border-admin-border",
+        bleedOnMobile && "-mx-4 px-4 sm:mx-0 sm:px-0",
+        className,
+      )}
+    >
+      <table
+        className={cn(
+          "w-full table-auto divide-y divide-admin-border text-sm",
+          minWidthClass,
+          tableClassName,
+        )}
+      >
         {children}
       </table>
     </div>

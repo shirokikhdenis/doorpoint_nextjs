@@ -134,7 +134,7 @@ export default function AdminAttributesPage() {
         ) : items.length === 0 ? (
           <AdminEmptyState title="Атрибутов нет" />
         ) : (
-          <AdminTable className="border-0">
+          <AdminTable className="border-0" bleedOnMobile minWidth="64rem">
             <AdminTableHead>
               <AdminTableRow>
                 <AdminTableCell header>Код</AdminTableCell>

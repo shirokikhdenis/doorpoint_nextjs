@@ -16,6 +16,7 @@ import { WebsiteJsonLd } from "@/features/store/website-json-ld";
 import { MeasureLeadForm } from "@/features/store/measure-lead-form";
 import { storefrontPageContainerClass } from "@/features/store/storefront-ui";
 import {
+  normalizeHomeInStockBlock,
   normalizeHomeProductSections,
   normalizePromotionBanners,
   normalizeProductsResponse,
@@ -76,6 +77,8 @@ type HomePageData = {
   }>;
   cardImageHeightBySlug?: Record<string, "default" | "compact">;
   doorOfWeekItems?: HomeDoorOfWeekItem[];
+  entryInStock?: unknown;
+  interiorInStock?: unknown;
 };
 
 function resolveArmaTeaserSplitIndex(sections: Array<{ title: string }>): number {
@@ -116,6 +119,8 @@ export default async function HomePage() {
   const promoCards = homeData.homePromoCards as HomePromoCard[] | undefined;
   const imageHeightBySlug = homeData.cardImageHeightBySlug ?? {};
   const doorOfWeekItems = homeData.doorOfWeekItems ?? [];
+  const entryInStock = normalizeHomeInStockBlock(homeData.entryInStock);
+  const interiorInStock = normalizeHomeInStockBlock(homeData.interiorInStock);
   const armaPreview = (armaGallery.items ?? []).slice(0, HOME_ARMA_PREVIEW_COUNT).map((item) => ({
     id: item.id,
     name: item.name,
@@ -187,6 +192,33 @@ export default async function HomePage() {
           cardsPerRow={hitsCols}
           cardImageHeight={imageHeightBySlug[CATALOG_PAGE_SLUG.entryDoors]}
         />
+        {entryInStock ? (
+          <HomeProductHits
+            title={entryInStock.title || "Входные двери в наличии"}
+            catalogPage={entryInStock.catalogPage || CATALOG_PAGE_SLUG.entryDoors}
+            catalogHref={catalogPagePath(entryInStock.catalogPage || CATALOG_PAGE_SLUG.entryDoors)}
+            products={entryInStock.products}
+            variant="muted"
+            cardsPerRow={hitsCols}
+            cardImageHeight={imageHeightBySlug[entryInStock.catalogPage || CATALOG_PAGE_SLUG.entryDoors]}
+            enableLoadMore={false}
+          />
+        ) : null}
+        {interiorInStock ? (
+          <HomeProductHits
+            title={interiorInStock.title || "Межкомнатные двери в наличии"}
+            catalogPage={interiorInStock.catalogPage || CATALOG_PAGE_SLUG.interiorDoors}
+            catalogHref={catalogPagePath(
+              interiorInStock.catalogPage || CATALOG_PAGE_SLUG.interiorDoors,
+            )}
+            products={interiorInStock.products}
+            cardsPerRow={hitsCols}
+            cardImageHeight={
+              imageHeightBySlug[interiorInStock.catalogPage || CATALOG_PAGE_SLUG.interiorDoors]
+            }
+            enableLoadMore={false}
+          />
+        ) : null}
         {customSectionsBeforeArma.map((section, index) => renderCustomSection(section, index))}
         <HomeArmaFotoTeaser items={armaPreview} cardsPerRow={hitsCols} />
         {customSectionsAfterArma.map((section, index) =>

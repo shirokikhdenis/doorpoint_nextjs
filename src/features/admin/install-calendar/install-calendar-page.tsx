@@ -30,6 +30,7 @@ import { AdminConfirmButton } from "@/features/admin/ui/admin-confirm-button";
 import { AdminFormField, AdminInputField, AdminTextareaField } from "@/features/admin/ui/admin-form-field";
 import { AdminNotice } from "@/features/admin/ui/admin-notice";
 import { AdminPage } from "@/features/admin/ui/admin-page";
+import { leadContactClipboardText } from "@/features/admin/lead-contact-clipboard";
 import { cn } from "@/lib/utils";
 
 const readError = async (response: Response) => {
@@ -75,6 +76,7 @@ export function InstallCalendarPage() {
   const [savingBrigadeId, setSavingBrigadeId] = useState<number | "new" | null>(null);
   const openedFocusRef = useRef<string | null>(null);
   const leadBlurTimerRef = useRef<number | null>(null);
+  const [copiedFormContact, setCopiedFormContact] = useState(false);
 
   const range = useMemo(() => monthBounds(year, month), [year, month]);
   const cells = useMemo(() => buildMonthGrid(year, month), [year, month]);
@@ -197,7 +199,22 @@ export function InstallCalendarPage() {
     setMonth(next.getMonth());
   };
 
+  const formContactClipboardText = leadContactClipboardText(form);
+
+  const copyFormContact = async () => {
+    const text = formContactClipboardText;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedFormContact(true);
+      window.setTimeout(() => setCopiedFormContact(false), 1500);
+    } catch {
+      setError("Не удалось скопировать в буфер обмена");
+    }
+  };
+
   const openCreate = (date: string, kind: CalendarEntryKind = "install") => {
+    setCopiedFormContact(false);
     setEditingId(null);
     setForm(
       emptyInstallForm(date, {
@@ -214,6 +231,7 @@ export function InstallCalendarPage() {
   };
 
   const openEdit = (job: InteriorInstallation) => {
+    setCopiedFormContact(false);
     setEditingId(job.id);
     setForm(formFromInstallation(job));
     setLeadQuery("");
@@ -920,6 +938,15 @@ export function InstallCalendarPage() {
                     Удалить
                   </AdminConfirmButton>
                 ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={saving || !formContactClipboardText || copiedFormContact}
+                  title="Скопировать: адрес, телефон, ФИО"
+                  onClick={() => void copyFormContact()}
+                >
+                  {copiedFormContact ? "Скопировано" : "Скопировать адрес"}
+                </Button>
               </div>
             </form>
           </aside>

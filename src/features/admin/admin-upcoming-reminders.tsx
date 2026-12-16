@@ -85,7 +85,7 @@ export function AdminUpcomingReminders() {
   }, [pathname]);
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-5">
+    <div className="hidden min-w-0 flex-1 flex-col gap-0.5 md:flex md:flex-row md:items-center md:gap-5">
       <ReminderLine prefix="Ближайшая доставка - " item={upcoming.delivery} />
       <ReminderLine prefix="Ближайший монтаж - " item={upcoming.install} />
     </div>

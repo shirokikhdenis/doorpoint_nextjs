@@ -112,7 +112,7 @@ export function AdminRelatedFittingsPageView({
         title="Слоты выдачи"
         description="Фиксированный порядок. Пустой слот пропускается."
       >
-        <AdminTable className="border-0">
+        <AdminTable className="border-0" bleedOnMobile minWidth="72rem">
           <AdminTableHead>
             <AdminTableRow>
               <AdminTableCell header className="w-12">

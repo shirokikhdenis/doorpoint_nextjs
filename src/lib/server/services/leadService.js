@@ -64,6 +64,13 @@ const listLeads = async (query = {}) => {
   const limit = query.limit;
   const offset = query.offset;
   const search = query.search ? String(query.search).trim() : undefined;
+  const dateFrom = query.dateFrom ? String(query.dateFrom).trim() : undefined;
+  const dateTo = query.dateTo ? String(query.dateTo).trim() : undefined;
+  const arrivalDate = query.arrivalDate ? String(query.arrivalDate).trim() : undefined;
+  const arrivalMissing =
+    query.arrivalMissing === "1" ||
+    query.arrivalMissing === "true" ||
+    query.arrivalMissing === "yes";
   const hideEstimates =
     query.hideEstimates === "0" || query.hideEstimates === "false" ? false : true;
   const excludeStatuses =
@@ -75,6 +82,10 @@ const listLeads = async (query = {}) => {
     offset,
     search,
     excludeStatuses,
+    dateFrom,
+    dateTo,
+    arrivalDate: arrivalMissing ? undefined : arrivalDate,
+    arrivalMissing,
   });
   if (type !== "admin_order" || items.length === 0) {
     return { ok: true, items };
@@ -212,6 +223,56 @@ const listFinanceLeads = async (query = {}) => {
   return { ok: true, items };
 };
 
+const listLeadArrivalDates = async (query = {}) => {
+  const statuses = parseStatusFilter(query.status ?? query.statuses);
+  const type = query.type ? String(query.type).trim() : undefined;
+  if (type && !LEAD_TYPES.includes(type)) {
+    return { ok: false, status: 400, message: "Некорректный тип заявки" };
+  }
+  const month = query.month ? String(query.month).trim() : undefined;
+  if (!month || !/^\d{4}-\d{2}$/.test(month)) {
+    return { ok: false, status: 400, message: "Укажите месяц в формате YYYY-MM" };
+  }
+  const search = query.search ? String(query.search).trim() : undefined;
+  const dateFrom = query.dateFrom ? String(query.dateFrom).trim() : undefined;
+  const dateTo = query.dateTo ? String(query.dateTo).trim() : undefined;
+  const hideEstimates =
+    query.hideEstimates === "0" || query.hideEstimates === "false" ? false : true;
+  const excludeStatuses =
+    hideEstimates && !statuses.includes("estimate") ? ["estimate"] : undefined;
+  const dates = await leadRepository.listLeadArrivalDatesInMonth({
+    statuses,
+    type,
+    search,
+    excludeStatuses,
+    dateFrom,
+    dateTo,
+    month,
+  });
+  return { ok: true, dates };
+};
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY_RE = /^\d{4}-\d{2}$/;
+
+const listArrivalDates = async (query = {}) => {
+  const month = query.month ? String(query.month).trim() : undefined;
+  if (month && !MONTH_KEY_RE.test(month)) {
+    return { ok: false, status: 400, message: "Укажите месяц в формате YYYY-MM" };
+  }
+  const dates = await leadRepository.listArrivalDatesSummary({ month });
+  return { ok: true, dates };
+};
+
+const getArrivalDay = async (query = {}) => {
+  const date = query.date ? String(query.date).trim() : "";
+  if (!DATE_ONLY_RE.test(date)) {
+    return { ok: false, status: 400, message: "Укажите дату в формате YYYY-MM-DD" };
+  }
+  const leads = await leadRepository.listLeadsByArrivalDate(date);
+  return { ok: true, date, leads };
+};
+
 const FINANCE_STATUS_LABELS = {
   issued: "Оформлена",
   in_transit: "В пути",
@@ -223,8 +284,6 @@ const FINANCE_TYPE_LABELS = {
   admin_order: "Салон",
   cart_lead: "Сайт",
 };
-
-const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const escapeCsvCell = (value) => {
   const text = String(value ?? "");
@@ -420,6 +479,9 @@ module.exports = {
   createCartLead,
   createMeasureLead,
   listLeads,
+  listLeadArrivalDates,
+  listArrivalDates,
+  getArrivalDay,
   listFinanceLeads,
   exportFinanceLeadsCsv,
   getFinanceSummary,

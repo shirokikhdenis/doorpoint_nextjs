@@ -310,7 +310,7 @@ export function DoorFinishesGlassTab() {
 
       <AdminCard title="Опции стекла" className="p-4">
         {loading ? <p className="text-sm text-zinc-500">Загрузка…</p> : null}
-        <AdminTable>
+        <AdminTable bleedOnMobile minWidth="64rem">
           <AdminTableHead>
             <AdminTableRow>
               <AdminTableCell header>parent_sku</AdminTableCell>

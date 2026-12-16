@@ -92,7 +92,16 @@ const getCachedHomePageDataInner = unstable_cache(
   fetchHomePageData,
   ["storefront", "home-hits"],
   {
-    tags: ["home-hits", "home-sections", "door-of-week", "catalog-products", "portfolio", "factories", "testimonials"],
+    tags: [
+      "home-hits",
+      "home-sections",
+      "door-of-week",
+      "home-in-stock",
+      "catalog-products",
+      "portfolio",
+      "factories",
+      "testimonials",
+    ],
     revalidate: 120,
   },
 );

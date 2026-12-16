@@ -43,7 +43,7 @@ function SeoPagesTable({ rows }: { rows: SeoPageRow[] }) {
   }
 
   return (
-    <AdminTable className="border-0">
+    <AdminTable className="border-0" bleedOnMobile minWidth="64rem">
       <AdminTableHead>
         <AdminTableRow>
           <AdminTableCell header>Страница</AdminTableCell>

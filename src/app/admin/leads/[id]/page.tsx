@@ -17,13 +17,22 @@ import {
 import { formatCartItemName } from "@/lib/client/cart-item-name";
 import { formatPrice } from "@/lib/client/format";
 import { computeLeadTotals, type DiscountKind } from "@/lib/client/lead-pricing";
+import {
+  LeadAddItemSearch,
+  type LeadProductSearchHit,
+  type PendingLeadLineItem,
+} from "@/features/admin/leads/lead-add-item-search";
 import { LeadStatusSelect } from "@/features/admin/leads/lead-status-select";
 import { loadLeadIntoCart } from "@/features/store/load-lead-into-cart";
 import { cartStore } from "@/lib/client/cart-store";
 import {
   readAdminCartCustomLines,
 } from "@/features/store/admin-cart-custom-lines";
-import { readAdminCartServiceLines } from "@/features/store/admin-cart-service-lines";
+import {
+  matchAdminCartServiceKey,
+  readAdminCartServiceLines,
+  type AdminCartServiceKey,
+} from "@/features/store/admin-cart-service-lines";
 import { DEFAULT_LEAD_STATUS } from "@/lib/client/lead-status";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +50,7 @@ type LeadItem = {
 
 type ItemDraft = {
   id: number;
+  name: string;
   price: string;
   quantity: string;
 };
@@ -116,32 +126,50 @@ const formatDateTime = (value: string) => {
 const toItemDrafts = (items: LeadItem[]): ItemDraft[] =>
   items.map((item) => ({
     id: item.id,
+    name: item.name,
     price: String(item.price),
     quantity: String(item.quantity),
   }));
 
-const parseDraftItems = (items: LeadItem[], drafts: ItemDraft[]) =>
-  drafts.map((draft, index) => {
-    const price = Number(draft.price);
-    const quantity = Number(draft.quantity);
-    if (!Number.isFinite(price) || price < 0) {
-      throw new Error(`Позиция ${index + 1}: некорректная цена`);
-    }
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      throw new Error(`Позиция ${index + 1}: количество должно быть не меньше 1`);
-    }
-    return {
-      id: draft.id,
-      price: Math.floor(price),
-      quantity,
-      name: items[index]?.name || "",
-      sku: items[index]?.sku || "",
-      color: items[index]?.color || "",
-    };
-  });
+const parseDraftItems = (
+  items: LeadItem[],
+  drafts: ItemDraft[],
+  excludeIds?: ReadonlySet<number>,
+) =>
+  drafts
+    .filter((draft) => !excludeIds?.has(draft.id))
+    .map((draft, index) => {
+      const source = items.find((item) => item.id === draft.id);
+      const price = Number(draft.price);
+      const quantity = Number(draft.quantity);
+      if (!Number.isFinite(price) || price < 0) {
+        throw new Error(`Позиция ${index + 1}: некорректная цена`);
+      }
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        throw new Error(`Позиция ${index + 1}: количество должно быть не меньше 1`);
+      }
+      const name = String(draft.name ?? source?.name ?? "").trim();
+      if (!name) {
+        throw new Error(`Позиция ${index + 1}: укажите наименование`);
+      }
+      return {
+        id: draft.id,
+        price: Math.floor(price),
+        quantity,
+        name,
+        sku: source?.sku || "",
+        color: source?.color || "",
+      };
+    });
+
+const SERVICE_REMOVE_LABELS: Record<AdminCartServiceKey, string> = {
+  delivery: "Убрать доставку",
+  montage: "Убрать монтаж",
+};
 
 const isMeasureLead = (lead: LeadDetail) => lead.type === "measure_lead";
 const hasOrderItems = (lead: LeadDetail) => !isMeasureLead(lead) && lead.items.length > 0;
+const canEditOrderPositions = (lead: LeadDetail) => !isMeasureLead(lead);
 
 function LeadFact({
   label,
@@ -157,6 +185,52 @@ function LeadFact({
       <dt className="text-xs font-medium uppercase tracking-wide text-zinc-500">{label}</dt>
       <dd className="text-sm leading-6 text-zinc-900">{children}</dd>
     </div>
+  );
+}
+
+function LeadServiceContractAction({
+  leadItems,
+  serviceKey,
+  removedItemIdSet,
+  onRemove,
+  onRestore,
+  disabled,
+}: {
+  leadItems: LeadItem[];
+  serviceKey: AdminCartServiceKey;
+  removedItemIdSet: ReadonlySet<number>;
+  onRemove: (item: LeadItem) => void;
+  onRestore: (itemId: number) => void;
+  disabled?: boolean;
+}) {
+  const line = leadItems.find(
+    (item) => matchAdminCartServiceKey(item.name) === serviceKey,
+  );
+  if (!line) return null;
+  const isRemoved = removedItemIdSet.has(line.id);
+  if (isRemoved) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={disabled}
+        onClick={() => onRestore(line.id)}
+      >
+        Вернуть в договор
+      </Button>
+    );
+  }
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={disabled}
+      onClick={() => onRemove(line)}
+    >
+      {SERVICE_REMOVE_LABELS[serviceKey]} из договора
+    </Button>
   );
 }
 
@@ -212,6 +286,10 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
     delivery: [],
     install: [],
   });
+  const [removedItemIds, setRemovedItemIds] = useState<number[]>([]);
+  const [pendingNewItems, setPendingNewItems] = useState<PendingLeadLineItem[]>([]);
+  const [addItemOpen, setAddItemOpen] = useState(false);
+  const [positionsEditMode, setPositionsEditMode] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -228,6 +306,10 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
   const applyLead = useCallback((payload: LeadDetail) => {
     setLead(payload);
     setItemDrafts(toItemDrafts(payload.items));
+    setRemovedItemIds([]);
+    setPendingNewItems([]);
+    setAddItemOpen(false);
+    setPositionsEditMode(false);
     setStatus(payload.status);
     setManagerNotes(payload.managerNotes || "");
     setDiscountKind(payload.discountKind || "none");
@@ -292,21 +374,87 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
     };
   }, [leadId]);
 
+  const removedItemIdSet = useMemo(() => new Set(removedItemIds), [removedItemIds]);
+
+  const markServiceRemoved = (item: LeadItem) => {
+    const serviceKey = matchAdminCartServiceKey(item.name);
+    if (!serviceKey) return;
+    setRemovedItemIds((current) =>
+      current.includes(item.id) ? current : [...current, item.id],
+    );
+    setNotice("");
+  };
+
+  const restoreRemovedItem = (itemId: number) => {
+    setRemovedItemIds((current) => current.filter((id) => id !== itemId));
+  };
+
+  const updatePendingNewItem = (
+    tempId: string,
+    field: "name" | "price" | "quantity",
+    value: string,
+  ) => {
+    setPendingNewItems((current) =>
+      current.map((row) => {
+        if (row.tempId !== tempId) return row;
+        if (field === "name") {
+          return { ...row, name: value };
+        }
+        if (field === "price") {
+          return { ...row, price: Math.max(0, Math.floor(Number(value) || 0)) };
+        }
+        return {
+          ...row,
+          quantity: Math.max(1, Math.floor(Number(value) || 1)),
+        };
+      }),
+    );
+  };
+
+  const removePendingNewItem = (tempId: string) => {
+    setPendingNewItems((current) => current.filter((row) => row.tempId !== tempId));
+  };
+
+  const addProductToLead = (hit: LeadProductSearchHit) => {
+    setPendingNewItems((current) => [
+      ...current,
+      {
+        ...hit,
+        tempId: crypto.randomUUID(),
+        quantity: 1,
+      },
+    ]);
+    setAddItemOpen(false);
+    setNotice("");
+  };
+
   const previewItems = useMemo(() => {
     if (!lead || isMeasureLead(lead)) return [];
+    let existing: Array<{ price: number; quantity: number }> = [];
     try {
-      return parseDraftItems(lead.items, itemDrafts);
+      existing = parseDraftItems(lead.items, itemDrafts, removedItemIdSet);
     } catch {
-      return lead.items;
+      existing = lead.items
+        .filter((item) => !removedItemIdSet.has(item.id))
+        .map((item) => ({ price: item.price, quantity: item.quantity }));
     }
-  }, [lead, itemDrafts]);
+    const added = pendingNewItems.map((row) => ({
+      price: Math.max(0, Math.floor(Number(row.price) || 0)),
+      quantity: Math.max(1, Math.floor(Number(row.quantity) || 1)),
+    }));
+    return [...existing, ...added];
+  }, [lead, itemDrafts, removedItemIdSet, pendingNewItems]);
 
   const previewTotals = useMemo(() => {
     const discountNumeric = Number(discountValue) || 0;
     return computeLeadTotals(previewItems, discountKind, discountNumeric);
   }, [previewItems, discountKind, discountValue]);
 
-  const updateItemDraft = (id: number, field: "price" | "quantity", value: string) => {
+  const updateItemDraft = (
+    id: number,
+    field: "name" | "price" | "quantity",
+    value: string,
+  ) => {
     setItemDrafts((current) =>
       current.map((draft) => (draft.id === id ? { ...draft, [field]: value } : draft)),
     );
@@ -326,19 +474,47 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
         managerNotes,
       };
 
-      if (hasOrderItems(lead)) {
-        const items = parseDraftItems(lead.items, itemDrafts).map((item) => ({
-          id: item.id,
-          price: item.price,
-          quantity: item.quantity,
-        }));
+      if (canEditOrderPositions(lead)) {
+        const items =
+          lead.items.length > 0
+            ? parseDraftItems(lead.items, itemDrafts, removedItemIdSet).map((item) => ({
+                id: item.id,
+                name: item.name,
+                price: item.price,
+                quantity: item.quantity,
+              }))
+            : [];
+        const addItems = pendingNewItems.map((row) => {
+          const name = String(row.name || "").trim();
+          const price = Math.floor(Number(row.price) || 0);
+          const quantity = Math.floor(Number(row.quantity) || 1);
+          if (!name) throw new Error("У новой позиции укажите наименование");
+          if (price < 0) throw new Error("Некорректная цена у новой позиции");
+          if (!Number.isInteger(quantity) || quantity < 1) {
+            throw new Error("Количество новой позиции должно быть не меньше 1");
+          }
+          return {
+            productId: row.productId,
+            name,
+            sku: row.sku,
+            manufacturerId: row.manufacturerId,
+            color: row.color,
+            price,
+            quantity,
+          };
+        });
+        if (items.length + addItems.length === 0) {
+          throw new Error("В заявке должна остаться хотя бы одна позиция");
+        }
         const discountNumeric = Number(discountValue) || 0;
         if (discountKind === "percent" && discountNumeric > 100) {
           throw new Error("Скидка не может быть больше 100%");
         }
         body.discountKind = discountKind;
         body.discountValue = discountKind === "none" ? 0 : Math.floor(discountNumeric);
-        body.items = items;
+        if (items.length > 0) body.items = items;
+        if (addItems.length > 0) body.addItems = addItems;
+        if (removedItemIds.length > 0) body.deleteItemIds = removedItemIds;
       }
 
       if (lead.type === "admin_order") {
@@ -541,18 +717,38 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
           <dl className="grid grid-cols-1 gap-4 border-t border-zinc-100 pt-5 sm:grid-cols-3">
             <LeadFact label="Замер">{lead.measureNote?.trim() || "—"}</LeadFact>
             <LeadFact label="Доставка">
-              <LeadScheduleValue
-                items={schedule.delivery}
-                addHref={scheduleCreateHref("delivery", lead.id)}
-                addLabel="Добавить доставку"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <LeadScheduleValue
+                  items={schedule.delivery}
+                  addHref={scheduleCreateHref("delivery", lead.id)}
+                  addLabel="Добавить доставку"
+                />
+                <LeadServiceContractAction
+                  leadItems={lead.items}
+                  serviceKey="delivery"
+                  removedItemIdSet={removedItemIdSet}
+                  onRemove={markServiceRemoved}
+                  onRestore={restoreRemovedItem}
+                  disabled={saving}
+                />
+              </div>
             </LeadFact>
             <LeadFact label="Монтаж">
-              <LeadScheduleValue
-                items={schedule.install}
-                addHref={scheduleCreateHref("install", lead.id)}
-                addLabel="Добавить монтаж"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <LeadScheduleValue
+                  items={schedule.install}
+                  addHref={scheduleCreateHref("install", lead.id)}
+                  addLabel="Добавить монтаж"
+                />
+                <LeadServiceContractAction
+                  leadItems={lead.items}
+                  serviceKey="montage"
+                  removedItemIdSet={removedItemIdSet}
+                  onRemove={markServiceRemoved}
+                  onRestore={restoreRemovedItem}
+                  disabled={saving}
+                />
+              </div>
             </LeadFact>
           </dl>
         </div>
@@ -565,7 +761,38 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
           </AdminCard>
         ) : (
           <AdminCard title="Позиции" contentClassName="overflow-x-auto p-0">
-            {lead.items.length === 0 ? (
+            <div className="space-y-3 border-b border-zinc-100 p-4">
+              {addItemOpen ? (
+                <LeadAddItemSearch
+                  disabled={saving}
+                  onAdd={addProductToLead}
+                  onClose={() => setAddItemOpen(false)}
+                />
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => setAddItemOpen(true)}
+                  >
+                    Добавить позицию
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={positionsEditMode ? "default" : "outline"}
+                    size="sm"
+                    disabled={saving}
+                    aria-pressed={positionsEditMode}
+                    onClick={() => setPositionsEditMode((current) => !current)}
+                  >
+                    Редактировать
+                  </Button>
+                </div>
+              )}
+            </div>
+            {lead.items.length === 0 && pendingNewItems.length === 0 ? (
               <div className="p-4">
                 <AdminEmptyState title="Позиций нет" />
               </div>
@@ -579,51 +806,191 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
                       <th className="w-28 px-4 py-2 font-medium">Цена, ₽</th>
                       <th className="w-24 px-4 py-2 font-medium">Кол-во</th>
                       <th className="px-4 py-2 text-right font-medium">Сумма</th>
+                      <th className="w-28 px-4 py-2 font-medium" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {lead.items.map((item, index) => {
-                      const draft = itemDrafts[index];
+                    {lead.items.map((item) => {
+                      const draft = itemDrafts.find((row) => row.id === item.id);
                       const price = Number(draft?.price) || 0;
                       const quantity = Number(draft?.quantity) || 0;
+                      const serviceKey = matchAdminCartServiceKey(item.name);
+                      const isRemoved = removedItemIdSet.has(item.id);
                       return (
-                        <tr key={item.id}>
+                        <tr
+                          key={item.id}
+                          className={isRemoved ? "bg-zinc-50 text-zinc-400 opacity-70" : undefined}
+                        >
                           <td className="px-4 py-3">
-                            <p className="font-medium">
-                              {formatCartItemName(item.name, item.color)}
-                            </p>
+                            {positionsEditMode && !isRemoved ? (
+                              <input
+                                type="text"
+                                className="w-full min-w-[12rem] rounded border px-2 py-1 text-sm font-medium"
+                                value={draft?.name ?? ""}
+                                onChange={(event) =>
+                                  updateItemDraft(item.id, "name", event.target.value)
+                                }
+                                disabled={saving}
+                              />
+                            ) : (
+                              <p className="font-medium">
+                                {formatCartItemName(draft?.name ?? item.name, item.color)}
+                                {isRemoved ? (
+                                  <span className="ml-2 text-xs font-normal text-zinc-500">
+                                    (будет убрано)
+                                  </span>
+                                ) : null}
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3 font-mono text-sm">
                             {item.manufacturerId || item.sku || "—"}
                           </td>
                           <td className="px-4 py-3">
-                            <input
-                              type="number"
-                              min={0}
-                              step={1}
-                              className="w-full rounded border px-2 py-1 text-sm"
-                              value={draft?.price ?? ""}
-                              onChange={(event) =>
-                                updateItemDraft(item.id, "price", event.target.value)
-                              }
-                              disabled={saving}
-                            />
+                            {positionsEditMode && !isRemoved ? (
+                              <input
+                                type="number"
+                                min={0}
+                                step={1}
+                                className="w-full rounded border px-2 py-1 text-sm"
+                                value={draft?.price ?? ""}
+                                onChange={(event) =>
+                                  updateItemDraft(item.id, "price", event.target.value)
+                                }
+                                disabled={saving}
+                              />
+                            ) : (
+                              <span className="tabular-nums">
+                                {isRemoved ? "—" : formatPrice(price)}
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3">
-                            <input
-                              type="number"
-                              min={1}
-                              step={1}
-                              className="w-full rounded border px-2 py-1 text-sm"
-                              value={draft?.quantity ?? ""}
-                              onChange={(event) =>
-                                updateItemDraft(item.id, "quantity", event.target.value)
-                              }
-                              disabled={saving}
-                            />
+                            {positionsEditMode && !isRemoved ? (
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                className="w-full rounded border px-2 py-1 text-sm"
+                                value={draft?.quantity ?? ""}
+                                onChange={(event) =>
+                                  updateItemDraft(item.id, "quantity", event.target.value)
+                                }
+                                disabled={saving}
+                              />
+                            ) : (
+                              <span className="tabular-nums">{isRemoved ? "—" : quantity}</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-right">
+                            {isRemoved ? "—" : formatPrice(price * quantity)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {serviceKey ? (
+                              isRemoved ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-8 text-xs"
+                                  disabled={saving}
+                                  onClick={() => restoreRemovedItem(item.id)}
+                                >
+                                  Вернуть
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 text-xs"
+                                  disabled={saving}
+                                  onClick={() => markServiceRemoved(item)}
+                                >
+                                  {SERVICE_REMOVE_LABELS[serviceKey]}
+                                </Button>
+                              )
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {pendingNewItems.map((row) => {
+                      const price = Number(row.price) || 0;
+                      const quantity = Number(row.quantity) || 1;
+                      return (
+                        <tr key={row.tempId} className="bg-emerald-50/60">
+                          <td className="px-4 py-3">
+                            {positionsEditMode ? (
+                              <input
+                                type="text"
+                                className="w-full min-w-[12rem] rounded border px-2 py-1 text-sm font-medium"
+                                value={row.name}
+                                onChange={(event) =>
+                                  updatePendingNewItem(row.tempId, "name", event.target.value)
+                                }
+                                disabled={saving}
+                              />
+                            ) : (
+                              <p className="font-medium">
+                                {formatCartItemName(row.name, row.color)}
+                                <span className="ml-2 text-xs font-normal text-emerald-800">
+                                  (новая)
+                                </span>
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-sm">
+                            {row.manufacturerId || row.sku || "—"}
+                          </td>
+                          <td className="px-4 py-3">
+                            {positionsEditMode ? (
+                              <input
+                                type="number"
+                                min={0}
+                                step={1}
+                                className="w-full rounded border px-2 py-1 text-sm"
+                                value={row.price}
+                                onChange={(event) =>
+                                  updatePendingNewItem(row.tempId, "price", event.target.value)
+                                }
+                                disabled={saving}
+                              />
+                            ) : (
+                              <span className="tabular-nums">{formatPrice(price)}</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            {positionsEditMode ? (
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                className="w-full rounded border px-2 py-1 text-sm"
+                                value={row.quantity}
+                                onChange={(event) =>
+                                  updatePendingNewItem(row.tempId, "quantity", event.target.value)
+                                }
+                                disabled={saving}
+                              />
+                            ) : (
+                              <span className="tabular-nums">{quantity}</span>
+                            )}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             {formatPrice(price * quantity)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 text-xs text-red-700"
+                              disabled={saving}
+                              onClick={() => removePendingNewItem(row.tempId)}
+                            >
+                              Убрать
+                            </Button>
                           </td>
                         </tr>
                       );
@@ -742,6 +1109,15 @@ export default function AdminLeadDetailPage({ params }: { params: Promise<{ id: 
                 disabled={saving}
               />
             </div>
+            {removedItemIds.length > 0 || pendingNewItems.length > 0 ? (
+              <p className="text-sm text-amber-800">
+                {removedItemIds.length > 0 && pendingNewItems.length > 0
+                  ? "Есть новые позиции и удаления услуг — сохраните заявку, чтобы обновить сумму и договор."
+                  : removedItemIds.length > 0
+                    ? "Услуги помечены к удалению — нажмите «Сохранить», чтобы обновить сумму и договор."
+                    : "Новые позиции добавятся в договор после сохранения."}
+              </p>
+            ) : null}
             {notice ? <AdminNotice variant="success">{notice}</AdminNotice> : null}
             {error ? <AdminNotice variant="error">{error}</AdminNotice> : null}
             <button

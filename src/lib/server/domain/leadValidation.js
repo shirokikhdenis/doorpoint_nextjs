@@ -274,13 +274,51 @@ const validateLeadPatch = (body) => {
       if (!Number.isInteger(quantity) || quantity < 1) {
         return { ok: false, message: `Позиция ${index + 1}: количество должно быть не меньше 1` };
       }
+      const name = String(raw?.name ?? "").trim();
+      if (!name) {
+        return { ok: false, message: `Позиция ${index + 1}: укажите наименование` };
+      }
       items.push({
         id,
+        name: name.slice(0, 500),
         price: Math.floor(price),
         quantity,
       });
     }
     data.items = items;
+  }
+
+  if (body?.addItems !== undefined) {
+    if (!Array.isArray(body.addItems)) {
+      return { ok: false, message: "addItems должен быть массивом" };
+    }
+    if (body.addItems.length === 0) {
+      return { ok: false, message: "Укажите позиции для добавления" };
+    }
+    const addItems = [];
+    for (let index = 0; index < body.addItems.length; index += 1) {
+      const itemResult = normalizeLeadItem(body.addItems[index], index);
+      if (itemResult.error) {
+        return { ok: false, message: itemResult.error };
+      }
+      addItems.push(itemResult.value);
+    }
+    data.addItems = addItems;
+  }
+
+  if (body?.deleteItemIds !== undefined) {
+    if (!Array.isArray(body.deleteItemIds)) {
+      return { ok: false, message: "deleteItemIds должен быть массивом" };
+    }
+    const deleteItemIds = [];
+    for (let index = 0; index < body.deleteItemIds.length; index += 1) {
+      const id = Number(body.deleteItemIds[index]);
+      if (!Number.isInteger(id) || id <= 0) {
+        return { ok: false, message: `deleteItemIds[${index}]: некорректный id` };
+      }
+      deleteItemIds.push(id);
+    }
+    data.deleteItemIds = [...new Set(deleteItemIds)];
   }
 
   if (body?.deliveryDays !== undefined) {

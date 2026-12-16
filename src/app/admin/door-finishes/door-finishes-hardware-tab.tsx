@@ -200,7 +200,7 @@ export function DoorFinishesHardwareTab() {
 
       <AdminCard title="Услуги врезки" className="p-4">
         {loading ? <p className="text-sm text-zinc-500">Загрузка…</p> : null}
-        <AdminTable>
+        <AdminTable bleedOnMobile minWidth="64rem">
           <AdminTableHead>
             <AdminTableRow>
               <AdminTableCell header>Код</AdminTableCell>

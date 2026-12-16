@@ -815,6 +815,27 @@ export const normalizeHomeProductSections = (value: unknown): HomeProductSection
     products: normalizeProductsResponse({ items: entry.products }),
   }));
 
+export type HomeInStockBlock = {
+  enabled: boolean;
+  title: string;
+  catalogPage: string;
+  products: ProductCard[];
+};
+
+export const normalizeHomeInStockBlock = (value: unknown): HomeInStockBlock | null => {
+  if (!value || typeof value !== "object") return null;
+  const source = value as Record<string, unknown>;
+  const products = normalizeProductsResponse({ items: source.products });
+  const enabled = source.enabled !== false && products.length > 0;
+  if (!enabled) return null;
+  return {
+    enabled: true,
+    title: String(source.title || ""),
+    catalogPage: String(source.catalogPage || ""),
+    products,
+  };
+};
+
 export const normalizeAdminHomeProductSection = (value: unknown) => {
   const entry = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   return {
