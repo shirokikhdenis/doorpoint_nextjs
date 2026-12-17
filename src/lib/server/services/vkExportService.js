@@ -13,11 +13,6 @@ const {
   buildMarketPayload,
   buildPayloadFingerprint,
 } = require("../vk/vkPayloadBuilder");
-const {
-  createVkAlbumCoverCollector,
-  flushVkAlbumCovers,
-} = require("../vk/vkAlbumCoverService");
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const pickExportableProducts = (products, siteUrl) =>
@@ -131,7 +126,6 @@ const prepareVkExport = async (body = {}) => {
 const executeVkExportLoop = async (operationId, ctx) => {
   const { config, attrDefs, exportable, products } = ctx;
   const albumCache = new Map();
-  const coverCollector = createVkAlbumCoverCollector(config.siteUrl);
   const result = {
     ok: true,
     operationId,
@@ -186,12 +180,7 @@ const executeVkExportLoop = async (operationId, ctx) => {
           delete payload.photo_ids;
         }
 
-        const vkAlbumIds = await vkSyncRepository.ensureAlbumsForProduct(
-        product,
-        albumCache,
-        coverCollector,
-        config.siteUrl,
-      );
+        const vkAlbumIds = await vkSyncRepository.ensureAlbumsForProduct(product, albumCache);
         const vkAlbumId = vkAlbumIds[0] || null;
 
         let vkItemId = existingSync?.vkItemId ? Number(existingSync.vkItemId) : null;
@@ -247,20 +236,6 @@ const executeVkExportLoop = async (operationId, ctx) => {
     if (config.batchDelayMs > 0) {
       await sleep(config.batchDelayMs);
     }
-  }
-
-  try {
-    await flushVkAlbumCovers({
-      albumCache,
-      collector: coverCollector,
-      siteUrl: config.siteUrl,
-    });
-  } catch (error) {
-    result.errors.push({
-      productId: 0,
-      sku: "",
-      reason: error instanceof Error ? error.message : "Не удалось обновить обложки подборок VK",
-    });
   }
 
   await vkSyncRepository.finishSyncRun(operationId, result);

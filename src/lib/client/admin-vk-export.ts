@@ -197,6 +197,33 @@ export const cleanupOrphanVkProducts = async (dryRun: boolean): Promise<VkOrphan
   return payload;
 };
 
+export const downloadVkAlbumCoversZip = async (): Promise<{ generated: number; failed: number }> => {
+  const response = await fetch("/api/admin/vk/download-album-covers");
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { message?: string };
+    throw new Error(typeof payload.message === "string" ? payload.message : `HTTP ${response.status}`);
+  }
+  const generated = Number(response.headers.get("X-Vk-Album-Covers-Generated") || 0);
+  const failed = Number(response.headers.get("X-Vk-Album-Covers-Failed") || 0);
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const utfMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const asciiMatch = disposition.match(/filename="([^"]+)"/i);
+  const filename = utfMatch?.[1]
+    ? decodeURIComponent(utfMatch[1])
+    : asciiMatch?.[1] || "vk-album-covers.zip";
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  return { generated, failed };
+};
+
 export const formatVkOrphanCleanupSummary = (result: VkOrphanCleanupResult) => {
   if (result.dryRun) {
     return `во ВК: ${result.vkTotal}, с сайта (привязка): ${result.knownFromSite}, останется: ${result.keptOnVk}, к удалению: ${result.orphanCount}`;

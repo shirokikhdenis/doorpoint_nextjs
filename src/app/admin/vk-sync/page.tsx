@@ -17,6 +17,7 @@ import {
 import { AdminVkExportProgress } from "@/features/admin/products/admin-vk-export-progress";
 import {
   cleanupOrphanVkProducts,
+  downloadVkAlbumCoversZip,
   retryFailedVkExport,
   formatVkExportSummary,
   formatVkOrphanCleanupSummary,
@@ -211,32 +212,19 @@ export default function AdminVkSyncPage() {
     }
   };
 
-  const runRefreshAlbumCovers = async () => {
-    const confirmed = window.confirm(
-      "Обновить обложки всех подборок VK?\n\nДля подборок производителей — логотип из карточек фабрик, для остальных — коллаж из фото дверей.",
-    );
-    if (!confirmed) return;
+  const runDownloadAlbumCovers = async () => {
     setCoversBusy(true);
     setRetryNotice(null);
     try {
-      const response = await fetch("/api/admin/vk/refresh-album-covers", { method: "POST" });
-      const payload = (await response.json().catch(() => ({}))) as {
-        message?: string;
-        updated?: number;
-        skipped?: number;
-        failed?: number;
-      };
-      if (!response.ok) {
-        throw new Error(typeof payload.message === "string" ? payload.message : `HTTP ${response.status}`);
-      }
+      const result = await downloadVkAlbumCoversZip();
       setRetryNotice({
-        variant: (payload.failed || 0) > 0 ? "info" : "success",
-        text: `Обложки VK: обновлено ${payload.updated ?? 0}, без изменений ${payload.skipped ?? 0}, ошибок ${payload.failed ?? 0}`,
+        variant: result.failed > 0 ? "info" : "success",
+        text: `Скачан архив обложек: файлов ${result.generated}${result.failed > 0 ? `, без фото: ${result.failed} (см. manifest.json в архиве)` : ""}`,
       });
     } catch (caught) {
       setRetryNotice({
         variant: "error",
-        text: caught instanceof Error ? caught.message : "Не удалось обновить обложки",
+        text: caught instanceof Error ? caught.message : "Не удалось скачать обложки",
       });
     } finally {
       setCoversBusy(false);
@@ -287,10 +275,10 @@ export default function AdminVkSyncPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void runRefreshAlbumCovers()}
-            disabled={loading || retryingFailed || orphanBusy || coversBusy || !data?.configured}
+            onClick={() => void runDownloadAlbumCovers()}
+            disabled={loading || retryingFailed || orphanBusy || coversBusy}
           >
-            {coversBusy ? "Обложки…" : "Обложки подборок"}
+            {coversBusy ? "Сборка ZIP…" : "Скачать обложки"}
           </Button>
           <Button
             variant="outline"

@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { createRequire } from "node:module";
 import { invalidateStorefrontCache } from "@/lib/server/cache/invalidate-storefront";
 
@@ -18,9 +19,14 @@ const doorManufacturerModulesAdminService = require("@/lib/server/services/doorM
 const doorFactoryFittingBrandAdminService = require("@/lib/server/services/doorFactoryFittingBrandAdminService");
 const vkExportService = require("@/lib/server/services/vkExportService");
 const vkOrphanCleanupService = require("@/lib/server/services/vkOrphanCleanupService");
-const { refreshAllVkAlbumCovers } = require("@/lib/server/vk/vkAlbumCoverService");
-const { assertVkConfigured } = require("@/lib/server/vk/vkConfig");
-const { ensureFreshVkAccessToken } = require("@/lib/server/vk/vkTokenService");
+const { buildVkAlbumCoversZipArchive } = require("@/lib/server/vk/vkAlbumCoverService");
+const { getVkConfig } = require("@/lib/server/vk/vkConfig");
+
+const encodeContentDisposition = (filename) => {
+  const asciiFallback = String(filename).replace(/[^\x20-\x7E]+/g, "_");
+  const encoded = encodeURIComponent(filename);
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+};
 const vkSyncAdminService = require("@/lib/server/services/vkSyncAdminService");
 const prometStockService = require("@/lib/server/services/prometStockService");
 const dveriCatalogService = require("@/lib/server/services/dveriCatalogService");
@@ -343,14 +349,22 @@ const handle = async (request, context) =>
       return json(result);
     }
 
-    if (match(path, method, "POST", "vk", "refresh-album-covers")) {
-      await ensureFreshVkAccessToken();
-      const config = assertVkConfigured();
-      const results = await refreshAllVkAlbumCovers(config.siteUrl);
-      const updated = results.filter((row) => row.ok && !row.skipped).length;
-      const skipped = results.filter((row) => row.skipped).length;
-      const failed = results.filter((row) => row.ok === false).length;
-      return json({ ok: failed === 0, updated, skipped, failed, results });
+    if (match(path, method, "GET", "vk", "download-album-covers")) {
+      const { siteUrl } = getVkConfig();
+      if (!siteUrl) {
+        return json({ message: "Не задан SITE_URL / NEXT_PUBLIC_SITE_URL" }, 503);
+      }
+      const archive = await buildVkAlbumCoversZipArchive(siteUrl);
+      return new NextResponse(new Uint8Array(archive.buffer), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": encodeContentDisposition(archive.filename),
+          "Cache-Control": "no-store",
+          "X-Vk-Album-Covers-Generated": String(archive.generated),
+          "X-Vk-Album-Covers-Failed": String(archive.failed),
+        },
+      });
     }
 
     if (match(path, method, "POST", "vk", "cleanup-orphans")) {

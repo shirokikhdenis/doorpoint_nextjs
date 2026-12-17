@@ -1,13 +1,9 @@
-const { createHash } = require("node:crypto");
+const PizZip = require("pizzip");
 const { query } = require("../db/postgres");
 const { ensureVkSyncTables } = require("../db/schemaPatches");
-const factoryCardRepository = require("../repositories/factoryCardRepository");
-const vkSyncRepository = require("../repositories/vkSyncRepository");
-const { getVkConfig } = require("./vkConfig");
 const vkApiClient = require("./vkApiClient");
-const { resolveAbsoluteUrl } = require("./vkAbsoluteUrl");
 const { resolvePrimaryImageUrl } = require("./vkProductMedia");
-const { buildDoorCollageBuffer, buildLogoCoverBuffer } = require("./vkAlbumCoverImage");
+const { buildDoorCollageBuffer } = require("./vkAlbumCoverImage");
 const { fitImageToWhiteSquare } = require("./vkMarketImage");
 
 const parseAlbumScopeKey = (scopeKey) => {
@@ -36,25 +32,6 @@ const extractManufacturerFromTitle = (title) => {
   if (dot === -1) return null;
   const part = text.slice(dot + 1).trim();
   return part || null;
-};
-
-const hashCoverSource = (payload) =>
-  createHash("sha256").update(JSON.stringify(payload)).digest("hex");
-
-const getAlbumMappingCoverHash = async (scopeKey) => {
-  await ensureVkSyncTables();
-  const res = await query(`SELECT cover_hash AS "coverHash" FROM vk_album_mappings WHERE scope_key = $1`, [
-    scopeKey,
-  ]);
-  return res.rows[0]?.coverHash ? String(res.rows[0].coverHash) : null;
-};
-
-const saveAlbumCoverHash = async (scopeKey, coverHash) => {
-  await ensureVkSyncTables();
-  await query(`UPDATE vk_album_mappings SET cover_hash = $2, updated_at = NOW() WHERE scope_key = $1`, [
-    scopeKey,
-    coverHash,
-  ]);
 };
 
 const listSampleImageUrlsForScope = async (scopeKey, siteUrl, limit = 4) => {
@@ -145,33 +122,14 @@ const listSampleImageUrlsForScope = async (scopeKey, siteUrl, limit = 4) => {
   return urls;
 };
 
-const resolveManufacturerForAlbum = (scopeKey, title) => {
-  const parsed = parseAlbumScopeKey(scopeKey);
-  if (parsed?.type === "manufacturer" && parsed.manufacturer) {
-    return parsed.manufacturer;
-  }
-  return extractManufacturerFromTitle(title);
-};
-
 const buildCoverBuffer = async ({ scopeKey, title, sampleUrls, siteUrl }) => {
-  const manufacturer = resolveManufacturerForAlbum(scopeKey, title);
-  if (manufacturer) {
-    const logoRelative = await factoryCardRepository.getLogoUrlByManufacturerName(manufacturer);
-    const logoUrl = resolveAbsoluteUrl(logoRelative, siteUrl);
-    if (logoUrl) {
-      try {
-        const { buffer } = await vkApiClient.downloadImageBuffer(logoUrl);
-        const cover = await buildLogoCoverBuffer(buffer);
-        return { buffer: cover, source: { kind: "logo", manufacturer, logoUrl } };
-      } catch {
-        // fallback to door collage
-      }
-    }
-  }
-
-  const urls = (sampleUrls || []).filter(Boolean).slice(0, 4);
+  let urls = (sampleUrls || []).filter(Boolean).slice(0, 4);
   if (urls.length === 0) {
-    throw new Error("Нет фото для обложки подборки");
+    urls = await listSampleImageUrlsForScope(scopeKey, siteUrl, 4);
+  }
+  if (urls.length === 0) {
+    const label = String(title || scopeKey || "подборка").trim();
+    throw new Error(`Нет фото для обложки: ${label}`);
   }
 
   const squareBuffers = [];
@@ -183,115 +141,65 @@ const buildCoverBuffer = async ({ scopeKey, title, sampleUrls, siteUrl }) => {
   return { buffer, source: { kind: "collage", urls } };
 };
 
-const ensureVkAlbumCover = async ({ scopeKey, vkAlbumId, title, sampleUrls, siteUrl }) => {
-  const safeTitle = String(title || "").trim();
-  if (!scopeKey || !vkAlbumId || !safeTitle) return { ok: false, skipped: true };
-
-  let urls = (sampleUrls || []).filter(Boolean);
-  if (urls.length === 0) {
-    urls = await listSampleImageUrlsForScope(scopeKey, siteUrl, 4);
-  }
-
-  const manufacturer = resolveManufacturerForAlbum(scopeKey, safeTitle);
-  let logoUrl = null;
-  if (manufacturer) {
-    const logoRelative = await factoryCardRepository.getLogoUrlByManufacturerName(manufacturer);
-    logoUrl = resolveAbsoluteUrl(logoRelative, siteUrl) || null;
-  }
-
-  const nextHash = hashCoverSource({
-    scopeKey,
-    manufacturer,
-    logoUrl,
-    urls: urls.slice(0, 4),
-  });
-  const prevHash = await getAlbumMappingCoverHash(scopeKey);
-  if (prevHash === nextHash) {
-    return { ok: true, skipped: true, reason: "unchanged" };
-  }
-
-  let built;
-  try {
-    built = await buildCoverBuffer({ scopeKey, title: safeTitle, sampleUrls: urls, siteUrl });
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "Не удалось собрать обложку";
-    return { ok: false, skipped: false, error: reason };
-  }
-
-  const photoId = await vkApiClient.uploadMarketAlbumPhotoBuffer(built.buffer, "image/jpeg", "jpg");
-  await vkApiClient.editMarketAlbum(vkAlbumId, safeTitle, photoId);
-  await saveAlbumCoverHash(scopeKey, nextHash);
-
-  return {
-    ok: true,
-    skipped: false,
-    photoId,
-    source: built.source,
-  };
+const safeZipEntryName = (title, index) => {
+  const base =
+    String(title || "podborка")
+      .replace(/[<>:"/\\|?*\n\r]+/g, "_")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 72) || "podborka";
+  const suffix = String(index + 1).padStart(2, "0");
+  return `${suffix}-${base}.jpg`;
 };
 
-const createVkAlbumCoverCollector = (siteUrl) => {
-  const entries = new Map();
-
-  const track = (scopeKey, title, product) => {
-    if (!scopeKey) return;
-    let entry = entries.get(scopeKey);
-    if (!entry) {
-      entry = { title: String(title || "").trim(), urls: [] };
-      entries.set(scopeKey, entry);
-    }
-    if (title && !entry.title) entry.title = String(title).trim();
-    const url = resolvePrimaryImageUrl(product, siteUrl);
-    if (url && !entry.urls.includes(url) && entry.urls.length < 4) {
-      entry.urls.push(url);
-    }
-  };
-
-  return {
-    track,
-    entries,
-  };
-};
-
-const flushVkAlbumCovers = async ({ albumCache, collector, siteUrl }) => {
-  const results = [];
-  for (const [scopeKey, vkAlbumId] of albumCache.entries()) {
-    const collected = collector?.entries?.get(scopeKey);
-    const mapping = await vkSyncRepository.getAlbumMappingByScope(scopeKey);
-    const title = collected?.title || mapping?.title || "";
-    const result = await ensureVkAlbumCover({
-      scopeKey,
-      vkAlbumId: Number(vkAlbumId),
-      title,
-      sampleUrls: collected?.urls || [],
-      siteUrl,
-    });
-    results.push({ scopeKey, vkAlbumId, ...result });
-    const config = getVkConfig();
-    if (config.batchDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, config.batchDelayMs));
-    }
-  }
-  return results;
-};
-
-const refreshAllVkAlbumCovers = async (siteUrl) => {
+const buildVkAlbumCoversZipArchive = async (siteUrl) => {
   await ensureVkSyncTables();
-  const res = await query(`SELECT scope_key AS "scopeKey", title, vk_album_id AS "vkAlbumId" FROM vk_album_mappings`);
-  const albumCache = new Map();
-  for (const row of res.rows) {
-    albumCache.set(row.scopeKey, Number(row.vkAlbumId));
+  const res = await query(
+    `SELECT scope_key AS "scopeKey", title FROM vk_album_mappings ORDER BY title ASC`,
+  );
+
+  const zip = new PizZip();
+  const manifest = [];
+
+  for (let i = 0; i < res.rows.length; i += 1) {
+    const row = res.rows[i];
+    const scopeKey = row.scopeKey;
+    const title = row.title;
+    try {
+      const built = await buildCoverBuffer({
+        scopeKey,
+        title,
+        sampleUrls: [],
+        siteUrl,
+      });
+      const filename = safeZipEntryName(title, i);
+      zip.file(filename, built.buffer);
+      manifest.push({ title, file: filename, scopeKey });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Ошибка генерации";
+      manifest.push({ title, scopeKey, error: reason });
+    }
   }
-  const collector = createVkAlbumCoverCollector(siteUrl);
-  return flushVkAlbumCovers({ albumCache, collector, siteUrl });
+
+  zip.file("manifest.json", JSON.stringify(manifest, null, 2), { binary: false });
+  const buffer = zip.generate({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+    compressionOptions: { level: 6 },
+  });
+  const date = new Date().toISOString().slice(0, 10);
+  return {
+    buffer,
+    filename: `vk-album-covers-${date}.zip`,
+    generated: manifest.filter((row) => row.file).length,
+    failed: manifest.filter((row) => row.error).length,
+    manifest,
+  };
 };
 
 module.exports = {
   parseAlbumScopeKey,
   extractManufacturerFromTitle,
-  createVkAlbumCoverCollector,
-  ensureVkAlbumCover,
-  flushVkAlbumCovers,
-  refreshAllVkAlbumCovers,
+  buildVkAlbumCoversZipArchive,
   listSampleImageUrlsForScope,
 };

@@ -157,28 +157,19 @@ const ensureAlbumForProduct = async (product, albumCache) => {
   return ensureAlbumByScope(scopeKey, title, albumCache);
 };
 
-const ensureAlbumsForProduct = async (product, albumCache, coverCollector = null, siteUrl = "") => {
+const ensureAlbumsForProduct = async (product, albumCache) => {
   const albumIds = [];
-  const typeScope = buildScopeKey(product);
-  const typeTitle = buildAlbumTitle(product);
   const typeAlbumId = await ensureAlbumForProduct(product, albumCache);
   if (typeAlbumId) albumIds.push(typeAlbumId);
-  if (coverCollector && siteUrl) {
-    coverCollector.track(typeScope, typeTitle, product);
-  }
 
   const manufacturerScope = buildManufacturerScopeKey(product);
   if (manufacturerScope) {
-    const manufacturerTitle = buildManufacturerAlbumTitle(product);
     const manufacturerAlbumId = await ensureAlbumByScope(
       manufacturerScope,
-      manufacturerTitle,
+      buildManufacturerAlbumTitle(product),
       albumCache,
     );
     if (manufacturerAlbumId) albumIds.push(manufacturerAlbumId);
-    if (coverCollector && siteUrl) {
-      coverCollector.track(manufacturerScope, manufacturerTitle, product);
-    }
   }
   return albumIds;
 };
