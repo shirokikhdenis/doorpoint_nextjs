@@ -5,6 +5,7 @@ const {
   buildDescription,
   buildMarketPayload,
   buildPayloadFingerprint,
+  buildVkMarketName,
 } = require("../src/lib/server/vk/vkPayloadBuilder");
 const {
   buildScopeKey,
@@ -65,6 +66,12 @@ test("buildManufacturerAlbumTitle shortens root category", () => {
   );
 });
 
+test("buildVkMarketName pads short catalog names for VK minimum length", () => {
+  assert.equal(buildVkMarketName({ name: "М7", sku: "4953" }), "Дверь М7");
+  assert.equal(buildVkMarketName({ name: "М5", sku: "4951" }), "Дверь М5");
+  assert.equal(buildVkMarketName({ name: "Дверь тест достаточно длинная" }), "Дверь тест достаточно длинная");
+});
+
 test("buildMarketPayload includes sku and product url", () => {
   const attrDefs = [
     { code: "manufacturer", name: "Производитель", scope: "product", isVisibleOnProduct: true },
@@ -98,6 +105,25 @@ test("buildMarketPayload includes sku and product url", () => {
     buildDescription({ attributes: { manufacturer: "Volhovec" } }, "", attrDefs),
     /Volhovec/,
   );
+});
+
+test("buildMarketPayload uses padded name when site title is too short for VK", () => {
+  const { payload } = buildMarketPayload({
+    product: {
+      id: 99,
+      sku: "4953",
+      name: "М7",
+      slug: "m7",
+      price: 10000,
+      category: "Межкомнатные двери",
+      imageUrls: ["/uploads/door.jpg"],
+    },
+    siteUrl: "https://doorpoint29.ru",
+    photoId: 1,
+    attrDefs: [],
+  });
+  assert.equal(payload.name, "Дверь М7");
+  assert.ok(payload.name.length >= 4);
 });
 
 test("hashPayload is stable for same fingerprint", () => {

@@ -40,7 +40,7 @@ const buildManufacturerAlbumTitle = (product) => {
 const getAlbumMappingByScope = async (scopeKey) => {
   await ensureVkSyncTables();
   const res = await query(
-    `SELECT scope_key AS "scopeKey", title, vk_album_id AS "vkAlbumId"
+    `SELECT scope_key AS "scopeKey", title, vk_album_id AS "vkAlbumId", cover_hash AS "coverHash"
      FROM vk_album_mappings WHERE scope_key = $1 LIMIT 1`,
     [scopeKey],
   );
@@ -157,19 +157,28 @@ const ensureAlbumForProduct = async (product, albumCache) => {
   return ensureAlbumByScope(scopeKey, title, albumCache);
 };
 
-const ensureAlbumsForProduct = async (product, albumCache) => {
+const ensureAlbumsForProduct = async (product, albumCache, coverCollector = null, siteUrl = "") => {
   const albumIds = [];
+  const typeScope = buildScopeKey(product);
+  const typeTitle = buildAlbumTitle(product);
   const typeAlbumId = await ensureAlbumForProduct(product, albumCache);
   if (typeAlbumId) albumIds.push(typeAlbumId);
+  if (coverCollector && siteUrl) {
+    coverCollector.track(typeScope, typeTitle, product);
+  }
 
   const manufacturerScope = buildManufacturerScopeKey(product);
   if (manufacturerScope) {
+    const manufacturerTitle = buildManufacturerAlbumTitle(product);
     const manufacturerAlbumId = await ensureAlbumByScope(
       manufacturerScope,
-      buildManufacturerAlbumTitle(product),
+      manufacturerTitle,
       albumCache,
     );
     if (manufacturerAlbumId) albumIds.push(manufacturerAlbumId);
+    if (coverCollector && siteUrl) {
+      coverCollector.track(manufacturerScope, manufacturerTitle, product);
+    }
   }
   return albumIds;
 };

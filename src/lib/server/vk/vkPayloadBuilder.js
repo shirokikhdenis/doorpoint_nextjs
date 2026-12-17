@@ -5,6 +5,24 @@ const { buildVkPhotoPlan } = require("./vkProductMedia");
 const { resolveAbsoluteUrl } = require("./vkAbsoluteUrl");
 
 const MAX_NAME_LENGTH = 100;
+const MIN_VK_MARKET_NAME_LENGTH = 4;
+
+/** VK Market: name не короче 4 символов (иначе market.add отклоняет карточку). */
+const buildVkMarketName = (product) => {
+  const raw = String(product.name || "").trim();
+  if (raw.length >= MIN_VK_MARKET_NAME_LENGTH) {
+    return truncate(raw, MAX_NAME_LENGTH);
+  }
+
+  const withPrefix = raw ? `Дверь ${raw}`.trim() : "Дверь";
+  if (withPrefix.length >= MIN_VK_MARKET_NAME_LENGTH) {
+    return truncate(withPrefix, MAX_NAME_LENGTH);
+  }
+
+  const sku = String(product.sku || "").trim();
+  const fallback = sku ? `Дверь ${sku}` : `Дверь ${product.id || "doorpoint"}`;
+  return truncate(fallback, MAX_NAME_LENGTH);
+};
 
 const buildProductPageUrl = (product, siteUrl) => {
   const slug = String(product.slug || "").trim();
@@ -36,7 +54,7 @@ const buildMarketPayload = ({
       : buildProductCardDescription(product, attrDefs);
 
   const payload = {
-    name: truncate(product.name, MAX_NAME_LENGTH),
+    name: buildVkMarketName(product),
     description,
     category_id: categoryId,
     price: buildVkPrice(product.price),
@@ -67,7 +85,7 @@ const buildPayloadFingerprint = ({
   payload,
 }) => ({
   sku: product.sku,
-  name: product.name,
+  name: buildVkMarketName(product),
   price: product.price,
   compareAtPrice: product.compareAtPrice,
   isOnSale: product.isOnSale,
@@ -89,6 +107,7 @@ module.exports = {
   resolveAbsoluteUrl,
   buildProductPageUrl,
   buildDescription,
+  buildVkMarketName,
   buildMarketPayload,
   buildPayloadFingerprint,
 };

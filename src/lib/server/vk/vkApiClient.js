@@ -192,15 +192,68 @@ const listAlbums = async () => {
   return Array.isArray(response?.items) ? response.items : [];
 };
 
-const createAlbum = async (title) => {
+const createAlbum = async (title, photoId = null) => {
   const config = assertVkConfigured();
-  const response = await callVkMethod("market.addAlbum", {
+  const params = {
     owner_id: config.ownerId,
     title: truncate(title, 128),
-  });
+  };
+  if (Number(photoId) > 0) params.photo_id = Number(photoId);
+  const response = await callVkMethod("market.addAlbum", params);
   const albumId = readVkEntityId(response, ["market_album_id", "album_id", "id"]);
   if (!albumId) throw new Error("VK не вернул id подборки");
   return albumId;
+};
+
+const uploadMarketAlbumPhotoBuffer = async (buffer, contentType = "image/jpeg", extension = "jpg") => {
+  const config = assertVkConfigured();
+  const uploadServer = await callVkMethod("photos.getMarketAlbumUploadServer", {
+    group_id: config.groupId,
+  });
+  if (!uploadServer?.upload_url) {
+    throw new Error("VK не вернул upload_url для обложки подборки");
+  }
+
+  const form = new FormData();
+  form.append("file", new Blob([buffer], { type: contentType }), `album-cover.${extension}`);
+
+  const uploadResponse = await fetch(uploadServer.upload_url, {
+    method: "POST",
+    body: form,
+  });
+  if (!uploadResponse.ok) {
+    throw new Error(`Ошибка загрузки обложки подборки в VK: HTTP ${uploadResponse.status}`);
+  }
+
+  const uploadPayload = await uploadResponse.json();
+  if (!uploadPayload || uploadPayload.error) {
+    throw new Error("VK не вернул ответ загрузки обложки подборки");
+  }
+
+  const saved = await callVkMethod("photos.saveMarketAlbumPhoto", {
+    server: uploadPayload.server,
+    photo: uploadPayload.photo,
+    hash: uploadPayload.hash,
+    gid: uploadPayload.gid ?? config.groupId,
+  });
+
+  const row = Array.isArray(saved) ? saved[0] : saved;
+  const photoId = Number(row?.id);
+  if (!Number.isInteger(photoId) || photoId <= 0) {
+    throw new Error("VK не вернул id обложки подборки");
+  }
+  return photoId;
+};
+
+const editMarketAlbum = async (albumId, title, photoId = null) => {
+  const config = assertVkConfigured();
+  const params = {
+    owner_id: config.ownerId,
+    album_id: Number(albumId),
+    title: truncate(title, 128),
+  };
+  if (Number(photoId) > 0) params.photo_id = Number(photoId);
+  return callVkMethod("market.editAlbum", params);
 };
 
 const addMarketItem = async (payload) => {
@@ -292,6 +345,8 @@ module.exports = {
   downloadImageBuffer,
   listAlbums,
   createAlbum,
+  uploadMarketAlbumPhotoBuffer,
+  editMarketAlbum,
   addMarketItem,
   editMarketItem,
   addItemToAlbum,

@@ -128,6 +128,7 @@ export default function AdminVkSyncPage() {
   const [retryingFailed, setRetryingFailed] = useState(false);
   const [vkProgress, setVkProgress] = useState<VkExportProgress | null>(null);
   const [orphanBusy, setOrphanBusy] = useState(false);
+  const [coversBusy, setCoversBusy] = useState(false);
   const [orphanPreview, setOrphanPreview] = useState<VkOrphanCleanupResult | null>(null);
   const [retryNotice, setRetryNotice] = useState<{ variant: "success" | "error" | "info"; text: string } | null>(
     null,
@@ -210,6 +211,38 @@ export default function AdminVkSyncPage() {
     }
   };
 
+  const runRefreshAlbumCovers = async () => {
+    const confirmed = window.confirm(
+      "Обновить обложки всех подборок VK?\n\nДля подборок производителей — логотип из карточек фабрик, для остальных — коллаж из фото дверей.",
+    );
+    if (!confirmed) return;
+    setCoversBusy(true);
+    setRetryNotice(null);
+    try {
+      const response = await fetch("/api/admin/vk/refresh-album-covers", { method: "POST" });
+      const payload = (await response.json().catch(() => ({}))) as {
+        message?: string;
+        updated?: number;
+        skipped?: number;
+        failed?: number;
+      };
+      if (!response.ok) {
+        throw new Error(typeof payload.message === "string" ? payload.message : `HTTP ${response.status}`);
+      }
+      setRetryNotice({
+        variant: (payload.failed || 0) > 0 ? "info" : "success",
+        text: `Обложки VK: обновлено ${payload.updated ?? 0}, без изменений ${payload.skipped ?? 0}, ошибок ${payload.failed ?? 0}`,
+      });
+    } catch (caught) {
+      setRetryNotice({
+        variant: "error",
+        text: caught instanceof Error ? caught.message : "Не удалось обновить обложки",
+      });
+    } finally {
+      setCoversBusy(false);
+    }
+  };
+
   const runFailedRetry = async () => {
     if (failedCount < 1) {
       setRetryNotice({ variant: "info", text: "Нет товаров с ошибкой в журнале синхронизации." });
@@ -254,8 +287,16 @@ export default function AdminVkSyncPage() {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => void runRefreshAlbumCovers()}
+            disabled={loading || retryingFailed || orphanBusy || coversBusy || !data?.configured}
+          >
+            {coversBusy ? "Обложки…" : "Обложки подборок"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => void runOrphanDryRun()}
-            disabled={loading || retryingFailed || orphanBusy || !data?.configured}
+            disabled={loading || retryingFailed || orphanBusy || coversBusy || !data?.configured}
           >
             {orphanBusy ? "VK…" : "Проверить лишние"}
           </Button>
@@ -263,7 +304,7 @@ export default function AdminVkSyncPage() {
             variant="outline"
             size="sm"
             onClick={() => void runOrphanDelete()}
-            disabled={loading || retryingFailed || orphanBusy || !data?.configured}
+            disabled={loading || retryingFailed || orphanBusy || coversBusy || !data?.configured}
           >
             Удалить лишние
           </Button>

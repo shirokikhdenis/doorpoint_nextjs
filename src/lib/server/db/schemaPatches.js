@@ -925,6 +925,10 @@ const ensureVkSyncTables = async () => {
         ALTER TABLE vk_sync_runs
         ADD COLUMN IF NOT EXISTS processed_count INTEGER NOT NULL DEFAULT 0
       `);
+      await query(`
+        ALTER TABLE vk_album_mappings
+        ADD COLUMN IF NOT EXISTS cover_hash TEXT
+      `);
       vkSyncTablesEnsured = true;
     })().catch((error) => {
       vkSyncTablesEnsurePromise = null;
