@@ -28,6 +28,7 @@ const encodeContentDisposition = (filename) => {
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 };
 const vkSyncAdminService = require("@/lib/server/services/vkSyncAdminService");
+const vkDescriptionAdminService = require("@/lib/server/services/vkDescriptionAdminService");
 const prometStockService = require("@/lib/server/services/prometStockService");
 const dveriCatalogService = require("@/lib/server/services/dveriCatalogService");
 const { withErrorHandling, json, empty, getQuery, readBody } = require("@/lib/server/http/handlers");
@@ -375,6 +376,21 @@ const handle = async (request, context) =>
 
     if (match(path, method, "GET", "vk", "status")) {
       return json(await vkSyncAdminService.getVkSyncStatus(query));
+    }
+
+    if (match(path, method, "GET", "vk", "description-templates")) {
+      const templates = await vkDescriptionAdminService.listVkDescriptionTemplates();
+      return json({ templates });
+    }
+    if (match(path, method, "PUT", "vk", "description-templates")) {
+      const result = await vkDescriptionAdminService.saveVkDescriptionTemplates(body.templates);
+      if (!result.ok) return json({ message: result.message }, 400);
+      return json({ templates: result.templates });
+    }
+    if (match(path, method, "POST", "vk", "description-preview")) {
+      const result = await vkDescriptionAdminService.previewVkDescription(body);
+      if (!result.ok) return json({ message: result.message }, result.status || 400);
+      return json(result);
     }
 
     if (match(path, method, "GET", "promet", "stock")) {

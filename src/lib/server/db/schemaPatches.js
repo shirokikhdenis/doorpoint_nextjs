@@ -1434,6 +1434,39 @@ const ensureConfiguratorTables = async () => {
   await configuratorTablesEnsurePromise;
 };
 
+let vkDescriptionTemplatesEnsured = false;
+let vkDescriptionTemplatesEnsurePromise = null;
+
+const ensureVkDescriptionTemplates = async () => {
+  if (vkDescriptionTemplatesEnsured) return;
+  if (!vkDescriptionTemplatesEnsurePromise) {
+    vkDescriptionTemplatesEnsurePromise = (async () => {
+      await query(`
+        CREATE TABLE IF NOT EXISTS vk_description_templates (
+          id BIGSERIAL PRIMARY KEY,
+          name TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          is_default BOOLEAN NOT NULL DEFAULT FALSE,
+          match_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+          blocks JSONB NOT NULL DEFAULT '[]'::jsonb,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE INDEX IF NOT EXISTS idx_vk_description_templates_sort
+        ON vk_description_templates(sort_order ASC, id ASC)
+      `);
+      vkDescriptionTemplatesEnsured = true;
+    })().catch((error) => {
+      vkDescriptionTemplatesEnsurePromise = null;
+      throw error;
+    });
+  }
+  await vkDescriptionTemplatesEnsurePromise;
+};
+
 module.exports = {
   CATALOG_PAGE_SLUG_RENAMES,
   ensureProductBadgesColumn,
@@ -1461,6 +1494,7 @@ module.exports = {
   ensureTestimonialTables,
   ensureHomeFactoryLogoTables,
   ensureVkSyncTables,
+  ensureVkDescriptionTemplates,
   ensureExhibitionDoorTables,
   ensureArmaPhotoTagTables,
   ensureManufacturerIdAttribute,

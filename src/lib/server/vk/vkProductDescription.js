@@ -28,14 +28,10 @@ const buildProductCardDescription = (product, attrDefs) => {
 };
 
 const buildVkProductDescription = async (product, attrDefs) => {
-  const {
-    isInteriorDoorProduct,
-    buildInteriorDoorVkDescription,
-  } = require("./vkInteriorDoorDescription");
-  if (isInteriorDoorProduct(product)) {
-    return buildInteriorDoorVkDescription(product, attrDefs);
-  }
-  return buildProductCardDescription(product, attrDefs);
+  const vkDescriptionTemplateRepository = require("../repositories/vkDescriptionTemplateRepository");
+  const { buildVkDescriptionForProduct } = require("./vkDescriptionRenderer");
+  const templates = await vkDescriptionTemplateRepository.seedDefaultsIfEmpty();
+  return buildVkDescriptionForProduct(product, attrDefs, templates);
 };
 
 module.exports = {

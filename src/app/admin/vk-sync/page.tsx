@@ -311,6 +311,9 @@ export default function AdminVkSyncPage() {
             {loading ? "Обновление…" : "Обновить"}
           </Button>
           <Button variant="outline" size="sm" asChild>
+            <Link href="/admin/vk-description">Описания VK</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
             <Link href="/admin/products">К товарам</Link>
           </Button>
         </div>

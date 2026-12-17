@@ -32,6 +32,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { href: "/admin/dveri-catalog", label: "Каталог Dveri" },
       { href: "/admin/import", label: "Импорт CSV" },
       { href: "/admin/vk-sync", label: "Синхронизация VK" },
+      { href: "/admin/vk-description", label: "Описания VK" },
     ],
   },
   {
@@ -96,6 +97,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/admin/dveri-catalog": "Каталог Dveri",
   "/admin/import": "Импорт CSV",
   "/admin/vk-sync": "Синхронизация VK",
+  "/admin/vk-description": "Описания VK",
   "/admin/catalog-pages": "Витрины каталога",
   "/admin/catalog-labels": "Ярлыки витрин",
   "/admin/factories": "Фабрики",
