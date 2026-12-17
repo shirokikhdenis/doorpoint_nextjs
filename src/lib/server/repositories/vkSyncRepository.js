@@ -18,6 +18,25 @@ const buildAlbumTitle = (product) => {
   return sub || cat || "Каталог";
 };
 
+const ROOT_CATEGORY_SHORT = {
+  "Входные двери": "Входные",
+  "Межкомнатные двери": "Межкомнатные",
+};
+
+const buildManufacturerScopeKey = (product) => {
+  const manufacturer = String(product.attributes?.manufacturer || "").trim();
+  const root = String(product.category || "").trim();
+  if (!manufacturer || !root || /фурнитур/i.test(root)) return null;
+  return `mfr:${root}>>>${manufacturer}`;
+};
+
+const buildManufacturerAlbumTitle = (product) => {
+  const root = String(product.category || "").trim();
+  const manufacturer = String(product.attributes?.manufacturer || "").trim();
+  const short = ROOT_CATEGORY_SHORT[root] || root.replace(/\s+двери$/i, "");
+  return `${short} · ${manufacturer}`;
+};
+
 const getAlbumMappingByScope = async (scopeKey) => {
   await ensureVkSyncTables();
   const res = await query(
@@ -106,10 +125,8 @@ const upsertProductSync = async ({
   return res.rows[0];
 };
 
-const ensureAlbumForProduct = async (product, albumCache) => {
-  const scopeKey = buildScopeKey(product);
-  const title = buildAlbumTitle(product);
-
+const ensureAlbumByScope = async (scopeKey, title, albumCache) => {
+  if (!scopeKey) return null;
   if (albumCache.has(scopeKey)) {
     return albumCache.get(scopeKey);
   }
@@ -125,10 +142,36 @@ const ensureAlbumForProduct = async (product, albumCache) => {
     (album) => String(album.title || "").trim().toLowerCase() === title.toLowerCase(),
   );
   const vkAlbumId = matched ? Number(matched.id) : await vkApiClient.createAlbum(title);
+  if (!Number.isInteger(vkAlbumId) || vkAlbumId <= 0) {
+    throw new Error("VK не вернул id подборки");
+  }
 
   await saveAlbumMapping({ scopeKey, title, vkAlbumId });
   albumCache.set(scopeKey, vkAlbumId);
   return vkAlbumId;
+};
+
+const ensureAlbumForProduct = async (product, albumCache) => {
+  const scopeKey = buildScopeKey(product);
+  const title = buildAlbumTitle(product);
+  return ensureAlbumByScope(scopeKey, title, albumCache);
+};
+
+const ensureAlbumsForProduct = async (product, albumCache) => {
+  const albumIds = [];
+  const typeAlbumId = await ensureAlbumForProduct(product, albumCache);
+  if (typeAlbumId) albumIds.push(typeAlbumId);
+
+  const manufacturerScope = buildManufacturerScopeKey(product);
+  if (manufacturerScope) {
+    const manufacturerAlbumId = await ensureAlbumByScope(
+      manufacturerScope,
+      buildManufacturerAlbumTitle(product),
+      albumCache,
+    );
+    if (manufacturerAlbumId) albumIds.push(manufacturerAlbumId);
+  }
+  return albumIds;
 };
 
 const hashPayload = (payload) =>
@@ -159,6 +202,91 @@ const createSyncRun = async ({
   return res.rows[0];
 };
 
+const updateSyncRunProgress = async (operationId, snapshot) => {
+  await ensureVkSyncTables();
+  await query(
+    `
+    UPDATE vk_sync_runs
+    SET
+      total = $2,
+      exportable = $3,
+      processed_count = $4,
+      created_count = $5,
+      updated_count = $6,
+      skipped_unchanged = $7,
+      skipped_inactive = $8,
+      skipped_no_image = $9,
+      failed_count = $10,
+      errors = $11::jsonb
+    WHERE operation_id = $1 AND status = 'running'
+    `,
+    [
+      operationId,
+      Number(snapshot.total) || 0,
+      Number(snapshot.exportable) || 0,
+      Number(snapshot.processed) || 0,
+      Number(snapshot.created) || 0,
+      Number(snapshot.updated) || 0,
+      Number(snapshot.skippedUnchanged) || 0,
+      Number(snapshot.skippedInactive) || 0,
+      Number(snapshot.skippedNoImage) || 0,
+      Number(snapshot.failed) || 0,
+      JSON.stringify(Array.isArray(snapshot.errors) ? snapshot.errors : []),
+    ],
+  );
+};
+
+const failSyncRun = async (operationId, message) => {
+  await ensureVkSyncTables();
+  const reason = String(message || "Сбой выгрузки").trim() || "Сбой выгрузки";
+  await query(
+    `
+    UPDATE vk_sync_runs
+    SET
+      status = 'failed',
+      errors = COALESCE(errors, '[]'::jsonb) || $2::jsonb,
+      finished_at = NOW()
+    WHERE operation_id = $1 AND status = 'running'
+    `,
+    [
+      operationId,
+      JSON.stringify([{ productId: 0, sku: "", reason }]),
+    ],
+  );
+};
+
+const getSyncRunByOperationId = async (operationId) => {
+  await ensureVkSyncTables();
+  const res = await query(
+    `
+    SELECT
+      id,
+      operation_id AS "operationId",
+      scope,
+      dry_run AS "dryRun",
+      filters,
+      total,
+      exportable,
+      processed_count,
+      created_count,
+      updated_count,
+      skipped_unchanged,
+      skipped_inactive,
+      skipped_no_image,
+      failed_count,
+      status,
+      errors,
+      started_at AS "startedAt",
+      finished_at AS "finishedAt"
+    FROM vk_sync_runs
+    WHERE operation_id = $1
+    LIMIT 1
+    `,
+    [operationId],
+  );
+  return res.rows[0] ? mapSyncRunRow(res.rows[0]) : null;
+};
+
 const finishSyncRun = async (operationId, result) => {
   await ensureVkSyncTables();
   const res = await query(
@@ -167,14 +295,15 @@ const finishSyncRun = async (operationId, result) => {
     SET
       total = $2,
       exportable = $3,
-      created_count = $4,
-      updated_count = $5,
-      skipped_unchanged = $6,
-      skipped_inactive = $7,
-      skipped_no_image = $8,
-      failed_count = $9,
-      status = $10,
-      errors = $11::jsonb,
+      processed_count = $4,
+      created_count = $5,
+      updated_count = $6,
+      skipped_unchanged = $7,
+      skipped_inactive = $8,
+      skipped_no_image = $9,
+      failed_count = $10,
+      status = $11,
+      errors = $12::jsonb,
       finished_at = NOW()
     WHERE operation_id = $1
     RETURNING
@@ -185,6 +314,7 @@ const finishSyncRun = async (operationId, result) => {
       filters,
       total,
       exportable,
+      processed_count AS "processed",
       created_count AS "created",
       updated_count AS "updated",
       skipped_unchanged AS "skippedUnchanged",
@@ -200,6 +330,7 @@ const finishSyncRun = async (operationId, result) => {
       operationId,
       Number(result.total) || 0,
       Number(result.exportable) || 0,
+      Number(result.processed) || 0,
       Number(result.created) || 0,
       Number(result.updated) || 0,
       Number(result.skippedUnchanged) || 0,
@@ -221,6 +352,7 @@ const mapSyncRunRow = (row) => ({
   filters: row.filters || {},
   total: Number(row.total) || 0,
   exportable: Number(row.exportable) || 0,
+  processed: Number(row.processed ?? row.processed_count) || 0,
   created: Number(row.created ?? row.created_count) || 0,
   updated: Number(row.updated ?? row.updated_count) || 0,
   skippedUnchanged: Number(row.skippedUnchanged ?? row.skipped_unchanged) || 0,
@@ -354,19 +486,39 @@ const getSyncStats = async () => {
   };
 };
 
+/** id товаров VK, привязанных к каталогу на сайте. */
+const listKnownVkItemIds = async () => {
+  await ensureVkSyncTables();
+  const res = await query(
+    `SELECT DISTINCT vk_item_id AS "vkItemId"
+     FROM vk_product_sync
+     WHERE vk_item_id IS NOT NULL AND vk_item_id > 0`,
+  );
+  return res.rows
+    .map((row) => Number(row.vkItemId))
+    .filter((id) => Number.isInteger(id) && id > 0);
+};
+
 module.exports = {
   buildScopeKey,
   buildAlbumTitle,
+  buildManufacturerScopeKey,
+  buildManufacturerAlbumTitle,
   getAlbumMappingByScope,
   saveAlbumMapping,
   getProductSync,
   upsertProductSync,
   ensureAlbumForProduct,
+  ensureAlbumsForProduct,
   hashPayload,
   createSyncRun,
+  updateSyncRunProgress,
+  failSyncRun,
+  getSyncRunByOperationId,
   finishSyncRun,
   getLatestSyncRun,
   listSyncRuns,
   listFailedProductSyncs,
   getSyncStats,
+  listKnownVkItemIds,
 };

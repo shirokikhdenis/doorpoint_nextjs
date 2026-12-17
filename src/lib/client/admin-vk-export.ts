@@ -1,6 +1,6 @@
 import type { ProductsExportFilters } from "@/lib/client/admin-products-export";
 
-export type VkExportScope = "filtered" | "selected";
+export type VkExportScope = "filtered" | "selected" | "failed";
 
 export type VkExportRequest = {
   scope: VkExportScope;
@@ -43,9 +43,13 @@ export type VkExportError = {
 export type VkExportResult = {
   ok?: boolean;
   operationId: string;
+  async?: boolean;
+  status?: string;
   dryRun: boolean;
   total: number;
   exportable: number;
+  processed?: number;
+  remaining?: number;
   created: number;
   updated: number;
   skippedUnchanged: number;
@@ -54,26 +58,41 @@ export type VkExportResult = {
   failed: number;
   errors: VkExportError[];
   message?: string;
+  etaSeconds?: number | null;
 };
 
-export const exportProductsToVk = async ({
-  filters,
-  scope,
-  selectedIds,
-  dryRun = false,
-}: {
-  filters: ProductsExportFilters;
-  scope: VkExportScope;
-  selectedIds?: number[];
-  dryRun?: boolean;
-}): Promise<VkExportResult> => {
+export type VkExportProgress = VkExportResult & {
+  startedAt?: string;
+  finishedAt?: string | null;
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const POLL_MS = 1500;
+
+const progressFromPayload = (payload: VkExportProgress): VkExportProgress => ({
+  ...payload,
+  remaining:
+    payload.remaining ??
+    Math.max(0, (payload.exportable || 0) - (payload.processed || 0)),
+});
+
+export const fetchVkExportProgress = async (operationId: string): Promise<VkExportProgress> => {
+  const response = await fetch(
+    `/api/admin/vk/export-progress?operationId=${encodeURIComponent(operationId)}`,
+  );
+  const payload = (await response.json().catch(() => ({}))) as VkExportProgress & { message?: string };
+  if (!response.ok) {
+    throw new Error(typeof payload.message === "string" ? payload.message : `Ошибка VK (${response.status})`);
+  }
+  return progressFromPayload(payload);
+};
+
+const startVkExport = async (body: VkExportRequest & { dryRun?: boolean }): Promise<VkExportResult> => {
   const response = await fetch("/api/admin/vk/export", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      ...buildVkExportBody(filters, scope, selectedIds),
-      dryRun,
-    }),
+    body: JSON.stringify(body),
   });
 
   const payload = (await response.json().catch(() => ({}))) as VkExportResult & { message?: string };
@@ -82,6 +101,61 @@ export const exportProductsToVk = async ({
   }
   return payload;
 };
+
+export const waitForVkExport = async (
+  operationId: string,
+  onProgress?: (progress: VkExportProgress) => void,
+): Promise<VkExportProgress> => {
+  while (true) {
+    const progress = await fetchVkExportProgress(operationId);
+    onProgress?.(progress);
+    if (progress.status !== "running") {
+      return progress;
+    }
+    await sleep(POLL_MS);
+  }
+};
+
+export const exportProductsToVk = async ({
+  filters,
+  scope,
+  selectedIds,
+  dryRun = false,
+  onProgress,
+}: {
+  filters?: ProductsExportFilters;
+  scope: VkExportScope;
+  selectedIds?: number[];
+  dryRun?: boolean;
+  onProgress?: (progress: VkExportProgress) => void;
+}): Promise<VkExportProgress> => {
+  const safeFilters = filters || {};
+  const body =
+    scope === "failed"
+      ? { scope: "failed" as const, dryRun }
+      : {
+          ...buildVkExportBody(safeFilters, scope, selectedIds),
+          dryRun,
+        };
+
+  const started = await startVkExport(body);
+  if (started.dryRun || !started.async) {
+    const done: VkExportProgress = {
+      ...started,
+      processed: started.processed ?? started.exportable,
+      remaining: 0,
+      status: started.status || "completed",
+    };
+    onProgress?.(done);
+    return done;
+  }
+
+  return waitForVkExport(started.operationId, onProgress);
+};
+
+/** Повторная выгрузка товаров со status=failed в vk_product_sync. */
+export const retryFailedVkExport = async (onProgress?: (progress: VkExportProgress) => void) =>
+  exportProductsToVk({ scope: "failed", onProgress });
 
 export const formatVkExportSummary = (result: VkExportResult) => {
   const parts = [
@@ -94,4 +168,38 @@ export const formatVkExportSummary = (result: VkExportResult) => {
   if (result.skippedInactive > 0) parts.push(`неактивных: ${result.skippedInactive}`);
   if (result.skippedNoImage > 0) parts.push(`без фото: ${result.skippedNoImage}`);
   return parts.join(", ");
+};
+
+export type VkOrphanCleanupResult = {
+  ok?: boolean;
+  dryRun: boolean;
+  vkTotal: number;
+  knownFromSite: number;
+  keptOnVk: number;
+  orphanCount: number;
+  deleted: number;
+  failed: number;
+  errors: { vkItemId: number; title: string; reason: string }[];
+  preview: { vkItemId: number; title: string }[];
+  message?: string;
+};
+
+export const cleanupOrphanVkProducts = async (dryRun: boolean): Promise<VkOrphanCleanupResult> => {
+  const response = await fetch("/api/admin/vk/cleanup-orphans", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ dryRun }),
+  });
+  const payload = (await response.json().catch(() => ({}))) as VkOrphanCleanupResult & { message?: string };
+  if (!response.ok) {
+    throw new Error(typeof payload.message === "string" ? payload.message : `Ошибка VK (${response.status})`);
+  }
+  return payload;
+};
+
+export const formatVkOrphanCleanupSummary = (result: VkOrphanCleanupResult) => {
+  if (result.dryRun) {
+    return `во ВК: ${result.vkTotal}, с сайта (привязка): ${result.knownFromSite}, останется: ${result.keptOnVk}, к удалению: ${result.orphanCount}`;
+  }
+  return `удалено: ${result.deleted}, ошибок: ${result.failed} (лишних было: ${result.orphanCount})`;
 };

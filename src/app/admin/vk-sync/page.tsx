@@ -14,6 +14,15 @@ import {
   AdminTableHead,
   AdminTableRow,
 } from "@/features/admin/ui/admin-table";
+import { AdminVkExportProgress } from "@/features/admin/products/admin-vk-export-progress";
+import {
+  cleanupOrphanVkProducts,
+  retryFailedVkExport,
+  formatVkExportSummary,
+  formatVkOrphanCleanupSummary,
+  type VkOrphanCleanupResult,
+  type VkExportProgress,
+} from "@/lib/client/admin-vk-export";
 import { cn } from "@/lib/utils";
 
 type VkSyncRunError = {
@@ -92,7 +101,11 @@ const formatDateTime = (value: string | null) => {
   }
 };
 
-const scopeLabel = (scope: string) => (scope === "selected" ? "Выбранные" : "По фильтрам");
+const scopeLabel = (scope: string) => {
+  if (scope === "selected") return "Выбранные";
+  if (scope === "failed") return "Повтор ошибочных";
+  return "По фильтрам";
+};
 
 const statusLabel = (status: string) => {
   if (status === "completed") return "Завершена";
@@ -112,6 +125,13 @@ export default function AdminVkSyncPage() {
   const [data, setData] = useState<VkSyncStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [retryingFailed, setRetryingFailed] = useState(false);
+  const [vkProgress, setVkProgress] = useState<VkExportProgress | null>(null);
+  const [orphanBusy, setOrphanBusy] = useState(false);
+  const [orphanPreview, setOrphanPreview] = useState<VkOrphanCleanupResult | null>(null);
+  const [retryNotice, setRetryNotice] = useState<{ variant: "success" | "error" | "info"; text: string } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -137,6 +157,93 @@ export default function AdminVkSyncPage() {
 
   const latest = data?.latestRun || null;
   const lastRunErrors = latest?.errors || [];
+  const failedCount = data?.stats.failed ?? 0;
+
+  const runOrphanDryRun = async () => {
+    setOrphanBusy(true);
+    setRetryNotice(null);
+    try {
+      const result = await cleanupOrphanVkProducts(true);
+      setOrphanPreview(result);
+      setRetryNotice({
+        variant: "info",
+        text: `Проверка лишних товаров: ${formatVkOrphanCleanupSummary(result)}`,
+      });
+    } catch (caught) {
+      setRetryNotice({
+        variant: "error",
+        text: caught instanceof Error ? caught.message : "Не удалось получить список товаров VK",
+      });
+    } finally {
+      setOrphanBusy(false);
+    }
+  };
+
+  const runOrphanDelete = async () => {
+    const count = orphanPreview?.orphanCount ?? 0;
+    const confirmed = window.confirm(
+      count > 0
+        ? `Удалить из группы VK ${count} товаров без привязки к сайту?\n\nТовары с vk_item_id в журнале синхронизации не трогаем.`
+        : "Сначала нажмите «Проверить лишние», чтобы узнать число. Всё равно запустить удаление?",
+    );
+    if (!confirmed) return;
+
+    setOrphanBusy(true);
+    setRetryNotice(null);
+    try {
+      const result = await cleanupOrphanVkProducts(false);
+      setOrphanPreview(result);
+      const sample = result.errors[0]
+        ? ` Пример: id ${result.errors[0].vkItemId} — ${result.errors[0].reason}`
+        : "";
+      setRetryNotice({
+        variant: result.failed > 0 ? "info" : "success",
+        text: `Очистка VK: ${formatVkOrphanCleanupSummary(result)}.${sample}`,
+      });
+    } catch (caught) {
+      setRetryNotice({
+        variant: "error",
+        text: caught instanceof Error ? caught.message : "Не удалось удалить товары VK",
+      });
+    } finally {
+      setOrphanBusy(false);
+    }
+  };
+
+  const runFailedRetry = async () => {
+    if (failedCount < 1) {
+      setRetryNotice({ variant: "info", text: "Нет товаров с ошибкой в журнале синхронизации." });
+      return;
+    }
+    const confirmed = window.confirm(
+      `Повторно выгрузить в VK ${failedCount} ${failedCount === 1 ? "позицию" : "позиций"} с ошибкой?\n\nБудут взяты SKU из журнала «С ошибкой», не вся витрина.`,
+    );
+    if (!confirmed) return;
+
+    setRetryingFailed(true);
+    setRetryNotice(null);
+    setVkProgress(null);
+    try {
+      const result = await retryFailedVkExport(setVkProgress);
+      setVkProgress(result);
+      const summary = formatVkExportSummary(result);
+      const sample = result.errors[0]
+        ? ` Пример ошибки (${result.errors[0].sku}): ${result.errors[0].reason}`
+        : "";
+      setRetryNotice({
+        variant: result.failed > 0 ? "info" : "success",
+        text: `VK: ${summary}.${sample}`,
+      });
+      await load();
+    } catch (caught) {
+      setRetryNotice({
+        variant: "error",
+        text: caught instanceof Error ? caught.message : "Не удалось повторить выгрузку",
+      });
+    } finally {
+      setRetryingFailed(false);
+    }
+  };
 
   return (
     <AdminPage
@@ -144,7 +251,34 @@ export default function AdminVkSyncPage() {
       description="Статус последней выгрузки, история запусков и журнал ошибок по SKU."
       actions={
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void runOrphanDryRun()}
+            disabled={loading || retryingFailed || orphanBusy || !data?.configured}
+          >
+            {orphanBusy ? "VK…" : "Проверить лишние"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void runOrphanDelete()}
+            disabled={loading || retryingFailed || orphanBusy || !data?.configured}
+          >
+            Удалить лишние
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => void runFailedRetry()}
+            disabled={loading || retryingFailed || orphanBusy || failedCount < 1}
+          >
+            {retryingFailed
+              ? "Повторная выгрузка…"
+              : failedCount > 0
+                ? `Повторить ошибочные (${failedCount})`
+                : "Повторить ошибочные"}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading || retryingFailed || orphanBusy}>
             {loading ? "Обновление…" : "Обновить"}
           </Button>
           <Button variant="outline" size="sm" asChild>
@@ -154,6 +288,8 @@ export default function AdminVkSyncPage() {
       }
     >
       {error ? <AdminNotice variant="error">{error}</AdminNotice> : null}
+      {retryNotice ? <AdminNotice variant={retryNotice.variant}>{retryNotice.text}</AdminNotice> : null}
+      {vkProgress ? <AdminVkExportProgress progress={vkProgress} className="mb-6" /> : null}
 
       <div className="mb-6 grid gap-4 md:grid-cols-3">
         <AdminCard title="Подключение VK">
@@ -251,6 +387,31 @@ export default function AdminVkSyncPage() {
         </AdminCard>
       </div>
 
+      {orphanPreview && orphanPreview.preview.length > 0 ? (
+        <AdminCard
+          title="Лишние товары во ВК (пример)"
+          description={`Показано до ${orphanPreview.preview.length} из ${orphanPreview.orphanCount} без привязки к сайту.`}
+          className="mb-6"
+        >
+          <AdminTable>
+            <AdminTableHead>
+              <AdminTableRow>
+                <AdminTableCell header>ID во ВК</AdminTableCell>
+                <AdminTableCell header>Название</AdminTableCell>
+              </AdminTableRow>
+            </AdminTableHead>
+            <AdminTableBody>
+              {orphanPreview.preview.map((item) => (
+                <AdminTableRow key={item.vkItemId}>
+                  <AdminTableCell className="font-mono text-xs">{item.vkItemId}</AdminTableCell>
+                  <AdminTableCell>{item.title || "—"}</AdminTableCell>
+                </AdminTableRow>
+              ))}
+            </AdminTableBody>
+          </AdminTable>
+        </AdminCard>
+      ) : null}
+
       <AdminCard
         title="Ошибки последнего запуска"
         description="SKU и причины из последней завершённой синхронизации."
@@ -289,7 +450,7 @@ export default function AdminVkSyncPage() {
 
       <AdminCard
         title="Журнал ошибок по SKU"
-        description="Товары, у которых последняя синхронизация с VK завершилась ошибкой."
+        description="Товары, у которых последняя синхронизация с VK завершилась ошибкой. Повтор — кнопка «Повторить ошибочные» сверху."
         className="mb-6"
       >
         {data?.failedProducts.length ? (

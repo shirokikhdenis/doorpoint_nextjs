@@ -2325,6 +2325,7 @@ const listProductsForExport = async ({
 }) => {
   await ensureProductBadgesColumn();
   await ensureProductSaleColumns();
+  await ensureProductMergedImageUrlColumn();
 
   const { whereSql, params } = buildProductsTableWhere({
     search,
@@ -2354,6 +2355,11 @@ const listProductsForExport = async ({
       p.is_active AS "isActive",
       COALESCE(parent.name, c.name) AS category,
       CASE WHEN parent.id IS NOT NULL THEN c.name ELSE '' END AS subcategory,
+      parent.slug AS "parentCategorySlug",
+      c.slug AS "leafCategorySlug",
+      c.id AS "categoryId",
+      COALESCE(parent.id, c.id) AS "rootCategoryId",
+      NULLIF(BTRIM(p.merged_image_url), '') AS "mergedImageUrl",
       ${displayOrderExpr} AS "displayOrder",
       COALESCE(
         (SELECT json_agg(pi.image_url ORDER BY pi.sort_order, pi.id)
@@ -2398,6 +2404,12 @@ const listProductsForExport = async ({
     modelKey: row.modelKey || null,
     category: row.category,
     subcategory: row.subcategory,
+    parentCategorySlug: row.parentCategorySlug || null,
+    leafCategorySlug: row.leafCategorySlug || null,
+    rootCategorySlug: row.parentCategorySlug || row.leafCategorySlug || null,
+    categoryId: row.categoryId ? Number(row.categoryId) : null,
+    rootCategoryId: row.rootCategoryId ? Number(row.rootCategoryId) : null,
+    mergedImageUrl: row.mergedImageUrl || null,
     isActive: row.isActive !== false,
     displayOrder: Number(row.displayOrder) || 0,
     badges: normalizeProductBadges(row.badges),

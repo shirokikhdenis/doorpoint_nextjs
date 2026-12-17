@@ -8,7 +8,12 @@ import {
   type ProductsExportMode,
 } from "@/lib/client/admin-products-export";
 import { downloadProductKp } from "@/lib/client/admin-product-kp";
-import { exportProductsToVk, formatVkExportSummary } from "@/lib/client/admin-vk-export";
+import {
+  exportProductsToVk,
+  formatVkExportSummary,
+  type VkExportProgress,
+} from "@/lib/client/admin-vk-export";
+import { AdminVkExportProgress } from "@/features/admin/products/admin-vk-export-progress";
 
 type AdminProductsExportBarProps = {
   filters: ProductsExportFilters;
@@ -26,6 +31,7 @@ export function AdminProductsExportBar({
   const [mode, setMode] = useState<ProductsExportMode>("import");
   const [exporting, setExporting] = useState<"filtered" | "selected" | null>(null);
   const [vkExporting, setVkExporting] = useState<"filtered" | "selected" | null>(null);
+  const [vkProgress, setVkProgress] = useState<VkExportProgress | null>(null);
   const [generatingKp, setGeneratingKp] = useState(false);
 
   const runExport = async (scope: "filtered" | "selected") => {
@@ -71,12 +77,15 @@ export function AdminProductsExportBar({
     }
 
     setVkExporting(scope);
+    setVkProgress(null);
     try {
       const result = await exportProductsToVk({
         filters: scope === "filtered" ? filters : {},
         scope,
         selectedIds: scope === "selected" ? selectedIds : undefined,
+        onProgress: setVkProgress,
       });
+      setVkProgress(result);
       const summary = formatVkExportSummary(result);
       const firstError = result.errors[0];
       if (result.failed > 0) {
@@ -187,6 +196,8 @@ export function AdminProductsExportBar({
           </button>
         </div>
       </div>
+
+      {vkProgress ? <AdminVkExportProgress progress={vkProgress} /> : null}
 
       <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
         <div className="space-y-1">

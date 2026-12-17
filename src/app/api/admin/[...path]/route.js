@@ -17,6 +17,7 @@ const doorGlassAdminService = require("@/lib/server/services/doorGlassAdminServi
 const doorManufacturerModulesAdminService = require("@/lib/server/services/doorManufacturerModulesAdminService");
 const doorFactoryFittingBrandAdminService = require("@/lib/server/services/doorFactoryFittingBrandAdminService");
 const vkExportService = require("@/lib/server/services/vkExportService");
+const vkOrphanCleanupService = require("@/lib/server/services/vkOrphanCleanupService");
 const vkSyncAdminService = require("@/lib/server/services/vkSyncAdminService");
 const prometStockService = require("@/lib/server/services/prometStockService");
 const dveriCatalogService = require("@/lib/server/services/dveriCatalogService");
@@ -323,7 +324,25 @@ const handle = async (request, context) =>
 
     if (match(path, method, "POST", "vk", "export")) {
       const result = await vkExportService.exportProductsToVk(body);
+      if (!result.ok) {
+        return json(
+          { message: result.message, hint: result.hint, tokenCheck: result.tokenCheck },
+          result.status || 400,
+        );
+      }
+      return json(result, result.async ? 202 : 200);
+    }
+
+    if (match(path, method, "GET", "vk", "export-progress")) {
+      const operationId = String(query.operationId || "").trim();
+      const result = await vkExportService.getVkExportProgress(operationId);
       if (!result.ok) return json({ message: result.message }, result.status || 400);
+      return json(result);
+    }
+
+    if (match(path, method, "POST", "vk", "cleanup-orphans")) {
+      const result = await vkOrphanCleanupService.deleteOrphanVkProducts(body);
+      if (!result.ok) return json({ message: result.message, hint: result.hint, ...result }, result.status || 400);
       return json(result);
     }
 

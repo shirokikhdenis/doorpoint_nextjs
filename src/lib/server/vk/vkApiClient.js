@@ -35,6 +35,7 @@ const buildVkError = (payload, method) => {
 const isAuthTokenError = (err) => {
   if (!err || err.vkErrorCode !== AUTH_FAILED_ERROR_CODE) return false;
   const message = String(err.message || "").toLowerCase();
+  if (message.includes("could not check access_token") || message.includes("check later")) return false;
   return (
     message.includes("access_token") ||
     message.includes("ip address") ||
@@ -81,27 +82,54 @@ const callVkMethod = async (method, params = {}, attempt = 0, authRetried = fals
   return payload.response;
 };
 
+/** VK API 5.199 отдаёт id числом или объектом { market_album_id | market_item_id }. */
+const readVkEntityId = (value, keys) => {
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) return value;
+  if (value && typeof value === "object") {
+    for (const key of keys) {
+      const parsed = Number(value[key]);
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    }
+  }
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 const truncate = (value, max) => {
   const text = String(value || "").trim();
   if (text.length <= max) return text;
   return `${text.slice(0, Math.max(0, max - 1)).trim()}…`;
 };
 
-const uploadMarketPhoto = async (imageUrl) => {
-  const config = assertVkConfigured();
-  const uploadServer = await callVkMethod("photos.getMarketUploadServer", {
-    group_id: config.groupId,
-    main_photo: 1,
-  });
+const extensionForContentType = (contentType) => {
+  const value = String(contentType || "").toLowerCase();
+  if (value.includes("png")) return "png";
+  if (value.includes("webp")) return "webp";
+  if (value.includes("gif")) return "gif";
+  return "jpg";
+};
 
+const downloadImageBuffer = async (imageUrl) => {
   const imageResponse = await fetch(imageUrl);
   if (!imageResponse.ok) {
     throw new Error(`Не удалось скачать фото: HTTP ${imageResponse.status}`);
   }
-
   const contentType = imageResponse.headers.get("content-type") || "image/jpeg";
-  const extension = contentType.includes("png") ? "png" : "jpg";
-  const buffer = Buffer.from(await imageResponse.arrayBuffer());
+  return {
+    buffer: Buffer.from(await imageResponse.arrayBuffer()),
+    contentType,
+    extension: extensionForContentType(contentType),
+  };
+};
+
+const uploadMarketPhotoBuffer = async (buffer, contentType = "image/jpeg", extension = "jpg") => {
+  const config = assertVkConfigured();
+  const uploadServer = await callVkMethod("market.getProductPhotoUploadServer", {
+    group_id: config.groupId,
+  });
+  if (!uploadServer?.upload_url) {
+    throw new Error("VK не вернул upload_url для фото товара");
+  }
 
   const form = new FormData();
   form.append("file", new Blob([buffer], { type: contentType }), `product.${extension}`);
@@ -115,26 +143,44 @@ const uploadMarketPhoto = async (imageUrl) => {
   }
 
   const uploadPayload = await uploadResponse.json();
-  if (!uploadPayload?.photo || !uploadPayload?.hash) {
-    throw new Error("VK не вернул photo/hash после загрузки");
+  if (!uploadPayload || uploadPayload.error || typeof uploadPayload !== "object") {
+    throw new Error("VK не вернул ответ загрузки фото");
   }
 
-  const saveParams = {
-    group_id: config.groupId,
-    photo: uploadPayload.photo,
-    hash: uploadPayload.hash,
-  };
-  if (uploadPayload.server != null) saveParams.server = uploadPayload.server;
-  if (uploadPayload.crop_data) saveParams.crop_data = uploadPayload.crop_data;
-  if (uploadPayload.crop_hash) saveParams.crop_hash = uploadPayload.crop_hash;
+  const saved = await callVkMethod("market.saveProductPhoto", {
+    upload_response: JSON.stringify(uploadPayload),
+  });
 
-  const saved = await callVkMethod("photos.saveMarketPhoto", saveParams);
-
-  const photo = Array.isArray(saved) ? saved[0] : saved;
-  if (!photo?.id) {
+  const photoId = Number(saved?.photo_id);
+  if (!Number.isInteger(photoId) || photoId <= 0) {
     throw new Error("VK не вернул id сохранённого фото");
   }
-  return Number(photo.id);
+  return photoId;
+};
+
+const uploadMarketPhoto = async (imageUrl) => {
+  const { buffer, contentType, extension } = await downloadImageBuffer(imageUrl);
+  return uploadMarketPhotoBuffer(buffer, contentType, extension);
+};
+
+const uploadMarketPhotosForExport = async (photoPlan) => {
+  const { fitImageToWhiteSquare } = require("./vkMarketImage");
+  const { primaryUrl, extraUrls } = photoPlan || {};
+  if (!primaryUrl) {
+    throw new Error("Нет фото для выгрузки в VK");
+  }
+
+  const urls = [primaryUrl, ...(extraUrls || [])];
+  const seen = new Set();
+  const ids = [];
+  for (const url of urls) {
+    if (ids.length >= 5 || !url || seen.has(url)) continue;
+    seen.add(url);
+    const { buffer } = await downloadImageBuffer(url);
+    const square = await fitImageToWhiteSquare(buffer);
+    ids.push(await uploadMarketPhotoBuffer(square, "image/jpeg", "jpg"));
+  }
+  return ids;
 };
 
 const listAlbums = async () => {
@@ -148,19 +194,24 @@ const listAlbums = async () => {
 
 const createAlbum = async (title) => {
   const config = assertVkConfigured();
-  const albumId = await callVkMethod("market.addAlbum", {
+  const response = await callVkMethod("market.addAlbum", {
     owner_id: config.ownerId,
     title: truncate(title, 128),
   });
-  return Number(albumId);
+  const albumId = readVkEntityId(response, ["market_album_id", "album_id", "id"]);
+  if (!albumId) throw new Error("VK не вернул id подборки");
+  return albumId;
 };
 
 const addMarketItem = async (payload) => {
   const config = assertVkConfigured();
-  return callVkMethod("market.add", {
+  const response = await callVkMethod("market.add", {
     owner_id: config.ownerId,
     ...payload,
   });
+  const itemId = readVkEntityId(response, ["market_item_id", "item_id", "id"]);
+  if (!itemId) throw new Error("VK не вернул id товара");
+  return itemId;
 };
 
 const editMarketItem = async (itemId, payload) => {
@@ -172,23 +223,81 @@ const editMarketItem = async (itemId, payload) => {
   });
 };
 
-const addItemToAlbum = async (itemId, albumId) => {
+const addItemToAlbum = async (itemId, albumIdOrIds) => {
   const config = assertVkConfigured();
+  const albumIds = Array.isArray(albumIdOrIds) ? albumIdOrIds : [albumIdOrIds];
+  const unique = [...new Set(albumIds.map((id) => Number(id)).filter((id) => id > 0))];
+  if (unique.length === 0) return null;
   return callVkMethod("market.addToAlbum", {
     owner_id: config.ownerId,
     item_id: itemId,
-    album_ids: albumId,
+    album_ids: unique.join(","),
+  });
+};
+
+const MARKET_PAGE_SIZE = 200;
+
+const listMarketItemsPage = async (offset = 0) => {
+  const config = assertVkConfigured();
+  return callVkMethod("market.get", {
+    owner_id: config.ownerId,
+    count: MARKET_PAGE_SIZE,
+    offset: Math.max(0, Number(offset) || 0),
+    extended: 0,
+  });
+};
+
+/** Все товары витрины группы (пагинация market.get). */
+const listAllMarketItems = async () => {
+  const items = [];
+  let offset = 0;
+  let total = Infinity;
+  while (offset < total) {
+    const response = await listMarketItemsPage(offset);
+    const pageItems = Array.isArray(response?.items) ? response.items : [];
+    total = Number(response?.count);
+    if (!Number.isFinite(total) || total < 0) {
+      total = offset + pageItems.length;
+    }
+    for (const item of pageItems) {
+      const id = readVkEntityId(item?.id ?? item, ["market_item_id", "item_id", "id"]);
+      if (!id) continue;
+      items.push({
+        id,
+        title: String(item?.title || "").trim(),
+        availability: item?.availability,
+      });
+    }
+    if (pageItems.length === 0) break;
+    offset += pageItems.length;
+    if (pageItems.length < MARKET_PAGE_SIZE) break;
+  }
+  return items;
+};
+
+const deleteMarketItem = async (itemId) => {
+  const config = assertVkConfigured();
+  return callVkMethod("market.delete", {
+    owner_id: config.ownerId,
+    item_id: Number(itemId),
   });
 };
 
 module.exports = {
   callVkMethod,
+  readVkEntityId,
   uploadMarketPhoto,
+  uploadMarketPhotoBuffer,
+  uploadMarketPhotosForExport,
+  downloadImageBuffer,
   listAlbums,
   createAlbum,
   addMarketItem,
   editMarketItem,
   addItemToAlbum,
+  listMarketItemsPage,
+  listAllMarketItems,
+  deleteMarketItem,
   truncate,
   GROUP_AUTH_HINT,
 };

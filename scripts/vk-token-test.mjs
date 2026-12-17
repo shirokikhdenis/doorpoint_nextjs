@@ -34,13 +34,12 @@ const run = async () => {
   ).then((r) => r.json());
   console.log("perms", JSON.stringify(perms));
 
-  const upload = await fetch("https://api.vk.ru/method/photos.getMarketUploadServer", {
+  const upload = await fetch("https://api.vk.ru/method/market.getProductPhotoUploadServer", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       access_token: token,
       group_id: process.env.VK_GROUP_ID,
-      main_photo: "1",
       v: "5.199",
     }),
   }).then((r) => r.json());

@@ -921,6 +921,10 @@ const ensureVkSyncTables = async () => {
         CREATE INDEX IF NOT EXISTS idx_vk_sync_runs_started_at
         ON vk_sync_runs(started_at DESC)
       `);
+      await query(`
+        ALTER TABLE vk_sync_runs
+        ADD COLUMN IF NOT EXISTS processed_count INTEGER NOT NULL DEFAULT 0
+      `);
       vkSyncTablesEnsured = true;
     })().catch((error) => {
       vkSyncTablesEnsurePromise = null;

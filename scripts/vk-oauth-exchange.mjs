@@ -31,17 +31,32 @@ const run = async () => {
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body,
+      body: new URLSearchParams(body),
     });
     const json = await res.json();
-    console.log(endpoint, JSON.stringify(json));
+    console.log(
+      endpoint,
+      JSON.stringify({
+        error: json.error || null,
+        error_description: json.error_description || null,
+        has_access: Boolean(json.access_token),
+        has_refresh: Boolean(json.refresh_token),
+        expires_in: json.expires_in || null,
+        scope: json.scope || null,
+      }),
+    );
     if (json.access_token) {
+      if (!json.refresh_token) {
+        console.error("VK не вернул refresh_token, старый токен не сохраняю");
+        process.exit(1);
+      }
       const updates = {
         VK_ACCESS_TOKEN: json.access_token,
-        VK_REFRESH_TOKEN: json.refresh_token || process.env.VK_REFRESH_TOKEN,
+        VK_REFRESH_TOKEN: json.refresh_token,
         VK_CLIENT_SECRET: secret,
         VK_CLIENT_ID: process.env.VK_CLIENT_ID || "54664168",
         VK_DEVICE_ID: deviceId,
+        VK_ACCESS_EXPIRES_AT: String(Date.now() + (Number(json.expires_in) || 3600) * 1000),
       };
       let env = fs.readFileSync(envPath, "utf8");
       for (const [key, value] of Object.entries(updates)) {
@@ -58,13 +73,12 @@ const run = async () => {
       ).then((r) => r.json());
       console.log("perms", JSON.stringify(perms));
 
-      const upload = await fetch("https://api.vk.ru/method/photos.getMarketUploadServer", {
+      const upload = await fetch("https://api.vk.ru/method/market.getProductPhotoUploadServer", {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           access_token: json.access_token,
           group_id: process.env.VK_GROUP_ID,
-          main_photo: "1",
           v: "5.199",
         }),
       }).then((r) => r.json());

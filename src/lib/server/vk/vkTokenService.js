@@ -1,9 +1,12 @@
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 const { loadEnv } = require("../env");
 
 const TOKEN_ENDPOINTS = ["https://id.vk.ru/oauth2/auth", "https://id.vk.com/oauth2/auth"];
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 
-/** In-process cache: refreshed tokens are not written back to .env. */
+/** In-process cache. A successful refresh is also written to .env. */
 const session = {
   accessToken: null,
   refreshToken: null,
@@ -11,16 +14,66 @@ const session = {
   expiresAtMs: 0,
 };
 
+const readDotEnv = (envPath) => {
+  if (!fs.existsSync(envPath)) return {};
+  const values = {};
+  for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
+    const match = line.match(/^([^#=]+)=(.*)$/);
+    if (match) values[match[1].trim()] = match[2].trim();
+  }
+  return values;
+};
+
+const envFilePath = () => path.join(process.cwd(), ".env");
+
 const getVkOAuthCredentials = () => {
   loadEnv();
+  const file = readDotEnv(envFilePath());
+  const fileExpiresAt = Number(file.VK_ACCESS_EXPIRES_AT) || 0;
+  const pick = (key) =>
+    String((fileExpiresAt > 0 ? file[key] : "") || process.env[key] || "").trim();
   return {
-    accessToken: String(process.env.VK_ACCESS_TOKEN || "").trim(),
-    refreshToken: String(process.env.VK_REFRESH_TOKEN || "").trim(),
-    deviceId: String(process.env.VK_DEVICE_ID || "").trim(),
-    clientId: String(process.env.VK_CLIENT_ID || process.env.VK_APP_ID || "").trim(),
-    clientSecret: String(process.env.VK_CLIENT_SECRET || "").trim(),
+    accessToken: pick("VK_ACCESS_TOKEN"),
+    refreshToken: pick("VK_REFRESH_TOKEN"),
+    deviceId: pick("VK_DEVICE_ID"),
+    clientId: String(process.env.VK_CLIENT_ID || process.env.VK_APP_ID || file.VK_CLIENT_ID || "").trim(),
+    clientSecret: String(process.env.VK_CLIENT_SECRET || file.VK_CLIENT_SECRET || "").trim(),
+    expiresAtMs: fileExpiresAt || Number(process.env.VK_ACCESS_EXPIRES_AT) || 0,
   };
 };
+
+const persistVkOAuthTokens = ({ accessToken, refreshToken, deviceId, expiresAtMs }) => {
+  const updates = {};
+  if (accessToken) updates.VK_ACCESS_TOKEN = accessToken;
+  if (refreshToken) updates.VK_REFRESH_TOKEN = refreshToken;
+  if (deviceId) updates.VK_DEVICE_ID = deviceId;
+  if (expiresAtMs) updates.VK_ACCESS_EXPIRES_AT = String(expiresAtMs);
+  for (const [key, value] of Object.entries(updates)) {
+    process.env[key] = value;
+  }
+
+  const envPath = envFilePath();
+  if (!fs.existsSync(envPath)) return;
+  let env = fs.readFileSync(envPath, "utf8");
+  for (const [key, value] of Object.entries(updates)) {
+    const pattern = new RegExp(`^${key}=.*$`, "m");
+    if (pattern.test(env)) env = env.replace(pattern, `${key}=${value}`);
+    else env += `\n${key}=${value}`;
+  }
+  fs.writeFileSync(envPath, `${env.trim()}\n`);
+};
+
+const createOAuthState = () => crypto.randomBytes(24).toString("base64url");
+
+const buildRefreshBody = (refreshToken, credentials, state = createOAuthState()) =>
+  new URLSearchParams({
+    grant_type: "refresh_token",
+    client_id: credentials.clientId,
+    client_secret: credentials.clientSecret,
+    refresh_token: refreshToken,
+    device_id: credentials.deviceId,
+    state,
+  });
 
 const canAutoRefresh = (credentials = getVkOAuthCredentials()) =>
   Boolean(
@@ -55,57 +108,72 @@ const parseRefreshResponse = async (response, endpoint) => {
 };
 
 const requestTokenRefresh = async (refreshToken, credentials) => {
-  const body = new URLSearchParams({
-    grant_type: "refresh_token",
-    client_id: credentials.clientId,
-    client_secret: credentials.clientSecret,
-    refresh_token: refreshToken,
-    device_id: credentials.deviceId,
-  });
-
   let lastError = null;
   for (const endpoint of TOKEN_ENDPOINTS) {
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
-        body,
+        body: buildRefreshBody(refreshToken, credentials),
       });
-      return await parseRefreshResponse(response, endpoint);
+      const refreshed = await parseRefreshResponse(response, endpoint);
+      const expiresAtMs = Date.now() + Math.max(60, refreshed.expiresInSec) * 1000;
+      persistVkOAuthTokens({
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken,
+        deviceId: credentials.deviceId,
+        expiresAtMs,
+      });
+      return { ...refreshed, expiresAtMs, deviceId: credentials.deviceId };
     } catch (error) {
       lastError = error;
+      const transient = error instanceof TypeError || /fetch failed|network|ECONN/i.test(String(error?.message || ""));
+      if (!transient) throw error;
     }
   }
   throw lastError || new Error("Не удалось обновить VK access_token");
 };
 
-const applyRefreshedToken = ({ accessToken, refreshToken, deviceId, expiresInSec }) => {
+const applyRefreshedToken = ({ accessToken, refreshToken, deviceId, expiresInSec, expiresAtMs }) => {
   session.accessToken = accessToken;
   if (refreshToken) session.refreshToken = refreshToken;
   if (deviceId) session.deviceId = deviceId;
-  session.expiresAtMs = Date.now() + Math.max(60, expiresInSec) * 1000;
+  session.expiresAtMs = expiresAtMs || Date.now() + Math.max(60, expiresInSec || 3600) * 1000;
   return accessToken;
 };
 
+const currentAccessToken = (credentials, now) => {
+  if (session.accessToken && session.expiresAtMs > now + EXPIRY_BUFFER_MS) {
+    return session.accessToken;
+  }
+  const expiresAtMs = session.expiresAtMs || credentials.expiresAtMs || 0;
+  if (!credentials.accessToken) return "";
+  if (expiresAtMs > 0 && expiresAtMs <= now + EXPIRY_BUFFER_MS) return "";
+  session.accessToken = credentials.accessToken;
+  session.refreshToken = session.refreshToken || credentials.refreshToken || null;
+  session.deviceId = session.deviceId || credentials.deviceId || null;
+  session.expiresAtMs = expiresAtMs;
+  return credentials.accessToken;
+};
+
 /**
- * Обновляет access_token перед синхронизацией (если настроен refresh flow).
- * При force=true всегда запрашивает новый токен — это снимает привязку к «чужому» IP.
+ * Берёт сохранённый access_token, пока VK его принимает.
+ * Новый токен запрашивается только когда срок известен и почти вышел, либо force=true
+ * (ответ API «invalid access_token»). Удачный refresh сразу пишется в .env:
+ * старая пара после обмена больше не действует.
  */
 const ensureFreshVkAccessToken = async ({ force = false } = {}) => {
   const credentials = getVkOAuthCredentials();
   const now = Date.now();
-
-  if (
-    !force &&
-    session.accessToken &&
-    session.expiresAtMs > now + EXPIRY_BUFFER_MS
-  ) {
-    return session.accessToken;
-  }
+  const usable = currentAccessToken(credentials, now);
+  if (!force && usable) return usable;
 
   if (canAutoRefresh(credentials)) {
     const refreshToken = session.refreshToken || credentials.refreshToken;
-    const refreshed = await requestTokenRefresh(refreshToken, credentials);
+    const refreshed = await requestTokenRefresh(refreshToken, {
+      ...credentials,
+      deviceId: session.deviceId || credentials.deviceId,
+    });
     return applyRefreshedToken(refreshed);
   }
 
@@ -141,4 +209,6 @@ module.exports = {
   resetVkTokenSession,
   applyRefreshedToken,
   requestTokenRefresh,
+  buildRefreshBody,
+  createOAuthState,
 };

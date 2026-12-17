@@ -6,8 +6,22 @@ const {
   buildMarketPayload,
   buildPayloadFingerprint,
 } = require("../src/lib/server/vk/vkPayloadBuilder");
-const { buildScopeKey, buildAlbumTitle, hashPayload } = require("../src/lib/server/repositories/vkSyncRepository");
+const {
+  buildScopeKey,
+  buildAlbumTitle,
+  buildManufacturerScopeKey,
+  buildManufacturerAlbumTitle,
+  hashPayload,
+} = require("../src/lib/server/repositories/vkSyncRepository");
 const { pickExportableProducts } = require("../src/lib/server/services/vkExportService");
+const { readVkEntityId } = require("../src/lib/server/vk/vkApiClient");
+
+test("readVkEntityId accepts legacy numbers and current VK objects", () => {
+  assert.equal(readVkEntityId(15, ["market_album_id"]), 15);
+  assert.equal(readVkEntityId({ market_album_id: 42 }, ["market_album_id", "id"]), 42);
+  assert.equal(readVkEntityId({ market_item_id: 7 }, ["market_item_id", "id"]), 7);
+  assert.equal(readVkEntityId({}, ["market_album_id"]), null);
+});
 
 test("resolveAbsoluteUrl prepends site origin for relative paths", () => {
   assert.equal(resolveAbsoluteUrl("/uploads/a.jpg", "https://doorpoint29.ru"), "https://doorpoint29.ru/uploads/a.jpg");
@@ -30,8 +44,32 @@ test("buildAlbumTitle prefers category/subcategory pair", () => {
   );
 });
 
+test("buildManufacturerScopeKey skips fittings and requires manufacturer", () => {
+  assert.equal(
+    buildManufacturerScopeKey({
+      category: "Входные двери",
+      attributes: { manufacturer: "Арма" },
+    }),
+    "mfr:Входные двери>>>Арма",
+  );
+  assert.equal(
+    buildManufacturerScopeKey({ category: "Фурнитура", attributes: { manufacturer: "Archie" } }),
+    null,
+  );
+});
+
+test("buildManufacturerAlbumTitle shortens root category", () => {
+  assert.equal(
+    buildManufacturerAlbumTitle({ category: "Входные двери", attributes: { manufacturer: "Арма" } }),
+    "Входные · Арма",
+  );
+});
+
 test("buildMarketPayload includes sku and product url", () => {
-  const { payload } = buildMarketPayload({
+  const attrDefs = [
+    { code: "manufacturer", name: "Производитель", scope: "product", isVisibleOnProduct: true },
+  ];
+  const { payload, categoryId } = buildMarketPayload({
     product: {
       id: 1,
       sku: "SKU-1",
@@ -40,24 +78,26 @@ test("buildMarketPayload includes sku and product url", () => {
       price: 15000,
       category: "Межкомнатные двери",
       subcategory: "Экошпон",
+      rootCategorySlug: "interior-doors",
       attributes: { manufacturer: "Volhovec" },
       imageUrls: ["/uploads/door.jpg"],
     },
     siteUrl: "https://doorpoint29.ru",
-    marketCategoryId: 20009,
     photoId: 42,
+    attrDefs,
   });
 
   assert.equal(payload.sku, "SKU-1");
   assert.equal(payload.main_photo_id, 42);
   assert.equal(payload.url, "https://doorpoint29.ru/product/dver-test");
   assert.equal(payload.price, "15000");
-  assert.match(buildDescription({
-    sku: "SKU-1",
-    category: "Межкомнатные двери",
-    subcategory: "Экошпон",
-    attributes: { manufacturer: "Volhovec" },
-  }, "https://doorpoint29.ru/product/dver-test"), /Volhovec/);
+  assert.equal(categoryId, 30781);
+  assert.match(payload.description, /Производитель: Volhovec/);
+  assert.doesNotMatch(payload.description, /Артикул/);
+  assert.match(
+    buildDescription({ attributes: { manufacturer: "Volhovec" } }, "", attrDefs),
+    /Volhovec/,
+  );
 });
 
 test("hashPayload is stable for same fingerprint", () => {
@@ -66,7 +106,8 @@ test("hashPayload is stable for same fingerprint", () => {
     imageUrl: "https://example.com/a.jpg",
     productUrl: "https://doorpoint29.ru/product/a",
     description: "desc",
-    marketCategoryId: 20009,
+    marketCategoryId: 30781,
+    photoFingerprint: ["https://example.com/a.jpg"],
     payload: { price: "1", old_price: undefined },
   });
   assert.equal(hashPayload(fingerprint), hashPayload(fingerprint));
@@ -83,4 +124,12 @@ test("pickExportableProducts skips inactive and imageless products", () => {
     "https://doorpoint29.ru",
   );
   assert.deepEqual(items.map((item) => item.id), [1, 4]);
+});
+
+test("pickExportableProducts accepts merged image without gallery", () => {
+  const items = pickExportableProducts(
+    [{ id: 5, isActive: true, mergedImageUrl: "/uploads/merged/x.jpg", imageUrls: [] }],
+    "https://doorpoint29.ru",
+  );
+  assert.deepEqual(items.map((item) => item.id), [5]);
 });

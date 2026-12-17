@@ -8,7 +8,9 @@ const {
 
 const DEFAULT_API_VERSION = "5.199";
 const DEFAULT_API_BASE = "https://api.vk.ru/method";
-const DEFAULT_MARKET_CATEGORY_ID = 20009;
+const { DEFAULT_DOORS_CATEGORY_ID } = require("./vkMarketCategory");
+
+const DEFAULT_MARKET_CATEGORY_ID = DEFAULT_DOORS_CATEGORY_ID;
 const DEFAULT_BATCH_DELAY_MS = 350;
 
 const getVkConfig = () => {

@@ -57,23 +57,23 @@ const getVkTokenDiagnostics = async () => {
   let marketUploadError = null;
   try {
     const config = assertVkConfigured();
-    await callVkMethod("photos.getMarketUploadServer", {
+    await callVkMethod("market.getProductPhotoUploadServer", {
       group_id: config.groupId,
-      main_photo: 1,
     });
     marketUploadOk = true;
   } catch (error) {
-    marketUploadError = error instanceof Error ? error.message : "photos.getMarketUploadServer недоступен";
+    marketUploadError =
+      error instanceof Error ? error.message : "market.getProductPhotoUploadServer недоступен";
   }
 
-  const ok = missingScopes.length === 0 && marketUploadOk;
+  const ok = marketUploadOk;
   let message = ok ? "Токен готов к выгрузке в Market" : "Токен не готов к выгрузке в Market";
-  if (permissionsError && /unknown method/i.test(permissionsError)) {
+  if (!ok && permissionsError && /unknown method/i.test(permissionsError) && marketUploadError) {
     message =
       "Токен VK ID без доступа к VK API (нужен scope market photos groups offline при авторизации)";
-  } else if (missingScopes.length > 0) {
-    message = `Не хватает прав: ${missingScopes.join(", ")}`;
-  } else if (marketUploadError) {
+  } else if (!ok && missingScopes.length > 0 && !marketUploadOk) {
+    message = marketUploadError || `Не хватает прав: ${missingScopes.join(", ")}`;
+  } else if (!ok && marketUploadError) {
     message = marketUploadError;
   }
 
