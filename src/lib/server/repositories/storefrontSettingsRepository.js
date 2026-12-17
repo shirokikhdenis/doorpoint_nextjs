@@ -17,7 +17,10 @@ const SETTINGS_SELECT = `
       home_hits_cards_per_row AS "homeHitsCardsPerRow",
       home_portfolio_cards_per_row AS "homePortfolioCardsPerRow",
       factory_cards_per_row AS "factoryCardsPerRow",
-      home_promo_cards AS "homePromoCards"
+      home_promo_cards AS "homePromoCards",
+      hardware_kit_enabled AS "hardwareKitEnabled",
+      butterfly_hinges_per_door AS "butterflyHingesPerDoor",
+      hidden_hinges_per_door AS "hiddenHingesPerDoor"
 `;
 
 const ensureStorefrontSettingsTable = async () => {
@@ -65,6 +68,18 @@ const ensureStorefrontSettingsTable = async () => {
     ALTER TABLE storefront_settings
     ADD COLUMN IF NOT EXISTS home_promo_cards JSONB
   `);
+  await query(`
+    ALTER TABLE storefront_settings
+    ADD COLUMN IF NOT EXISTS hardware_kit_enabled BOOLEAN NOT NULL DEFAULT TRUE
+  `);
+  await query(`
+    ALTER TABLE storefront_settings
+    ADD COLUMN IF NOT EXISTS butterfly_hinges_per_door INTEGER NOT NULL DEFAULT 2
+  `);
+  await query(`
+    ALTER TABLE storefront_settings
+    ADD COLUMN IF NOT EXISTS hidden_hinges_per_door INTEGER NOT NULL DEFAULT 2
+  `);
   await query(
     `
     UPDATE storefront_settings
@@ -94,9 +109,12 @@ const ensureStorefrontSettingsTable = async () => {
       home_hits_cards_per_row,
       home_portfolio_cards_per_row,
       factory_cards_per_row,
-      home_promo_cards
+      home_promo_cards,
+      hardware_kit_enabled,
+      butterfly_hinges_per_door,
+      hidden_hinges_per_door
     )
-    VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+    VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
     ON CONFLICT (id) DO NOTHING
     `,
     [
@@ -110,6 +128,9 @@ const ensureStorefrontSettingsTable = async () => {
       DEFAULT_STOREFRONT_SETTINGS.homePortfolioCardsPerRow,
       DEFAULT_STOREFRONT_SETTINGS.factoryCardsPerRow,
       JSON.stringify(DEFAULT_STOREFRONT_SETTINGS.homePromoCards),
+      DEFAULT_STOREFRONT_SETTINGS.hardwareKitEnabled,
+      DEFAULT_STOREFRONT_SETTINGS.butterflyHingesPerDoor,
+      DEFAULT_STOREFRONT_SETTINGS.hiddenHingesPerDoor,
     ],
   );
   storefrontSettingsTableEnsured = true;
@@ -147,6 +168,9 @@ const updateStorefrontSettings = async (payload) => {
       home_portfolio_cards_per_row = $8,
       factory_cards_per_row = $9,
       home_promo_cards = $10::jsonb,
+      hardware_kit_enabled = $11,
+      butterfly_hinges_per_door = $12,
+      hidden_hinges_per_door = $13,
       updated_at = NOW()
     WHERE id = 1
     RETURNING
@@ -163,6 +187,9 @@ const updateStorefrontSettings = async (payload) => {
       normalized.homePortfolioCardsPerRow,
       normalized.factoryCardsPerRow,
       JSON.stringify(normalized.homePromoCards),
+      normalized.hardwareKitEnabled,
+      normalized.butterflyHingesPerDoor,
+      normalized.hiddenHingesPerDoor,
     ],
   );
   return normalizeStorefrontSettings(res.rows[0] || normalized);

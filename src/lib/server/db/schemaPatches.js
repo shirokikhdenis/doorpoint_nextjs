@@ -1040,6 +1040,169 @@ const ensureDoorFactoryFittingBrandTables = async () => {
   doorFactoryFittingBrandTablesEnsured = true;
 };
 
+let fittingsCatalogTaxonomyEnsured = false;
+
+const FITTINGS_SUBCATEGORIES = [
+  { name: "Ручки", slug: "ручки", sortOrder: 10 },
+  { name: "Защелки", slug: "защелки", sortOrder: 20 },
+  { name: "Фиксаторы", slug: "фиксаторы", sortOrder: 30 },
+  { name: "Петли", slug: "петли", sortOrder: 40 },
+  { name: "Ограничители", slug: "ограничители", sortOrder: 50 },
+  { name: "Шпингалеты", slug: "шпингалеты", sortOrder: 60 },
+];
+
+const FITTINGS_PRODUCT_ATTRIBUTES = [
+  {
+    code: "ottenok",
+    name: "Оттенок",
+    type: "text",
+    scope: "product",
+    isFilterable: true,
+    isVisibleOnProduct: true,
+  },
+  {
+    code: "handle_color_code",
+    name: "Код цвета фурнитуры",
+    type: "text",
+    scope: "product",
+    isFilterable: false,
+    isVisibleOnProduct: false,
+  },
+  {
+    code: "color_article",
+    name: "Артикул цвета фурнитуры",
+    type: "text",
+    scope: "product",
+    isFilterable: false,
+    isVisibleOnProduct: true,
+  },
+  {
+    code: "rosette",
+    name: "Розетка",
+    type: "text",
+    scope: "product",
+    isFilterable: false,
+    isVisibleOnProduct: true,
+  },
+  {
+    code: "LOCK_TYPE",
+    name: "LOCK_TYPE",
+    type: "text",
+    scope: "product",
+    isFilterable: false,
+    isVisibleOnProduct: true,
+  },
+  {
+    code: "HINGE_TYPE",
+    name: "HINGE_TYPE",
+    type: "text",
+    scope: "product",
+    isFilterable: false,
+    isVisibleOnProduct: true,
+  },
+];
+
+/** Fittings subcategories (slug «ручки»…) + attrs for related-fittings matching. */
+const ensureFittingsCatalogTaxonomy = async () => {
+  if (fittingsCatalogTaxonomyEnsured) return;
+
+  const rootRes = await query(
+    `
+    SELECT id FROM categories
+    WHERE parent_id IS NULL AND slug = 'fittings'
+    LIMIT 1
+    `,
+  );
+  const fittingsRootId = Number(rootRes.rows[0]?.id);
+  if (!fittingsRootId) {
+    fittingsCatalogTaxonomyEnsured = true;
+    return;
+  }
+
+  await query(
+    `
+    UPDATE categories
+    SET slug = 'ручки'
+    WHERE parent_id = $1 AND LOWER(name) = LOWER('Ручки') AND slug = 'handles'
+    `,
+    [fittingsRootId],
+  );
+
+  for (const sub of FITTINGS_SUBCATEGORIES) {
+    await query(
+      `
+      INSERT INTO categories(parent_id, name, slug, sort_order)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (parent_id, name) DO UPDATE
+      SET slug = EXCLUDED.slug, sort_order = EXCLUDED.sort_order
+      `,
+      [fittingsRootId, sub.name, sub.slug, sub.sortOrder],
+    );
+  }
+
+  const maxOrderRes = await query(
+    `SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM attribute_definitions`,
+  );
+  let sortOrder = Number(maxOrderRes.rows[0]?.max_order || 0);
+
+  for (const attr of FITTINGS_PRODUCT_ATTRIBUTES) {
+    sortOrder += 10;
+    await query(
+      `
+      INSERT INTO attribute_definitions(
+        code, name, type, unit, options, scope, is_filterable, is_visible_on_product, sort_order
+      )
+      VALUES ($1, $2, $3, NULL, '[]'::jsonb, $4, $5, $6, $7)
+      ON CONFLICT (code) DO UPDATE
+      SET
+        name = EXCLUDED.name,
+        scope = EXCLUDED.scope,
+        is_filterable = EXCLUDED.is_filterable,
+        is_visible_on_product = EXCLUDED.is_visible_on_product
+      `,
+      [
+        attr.code,
+        attr.name,
+        attr.type,
+        attr.scope,
+        attr.isFilterable,
+        attr.isVisibleOnProduct,
+        sortOrder,
+      ],
+    );
+  }
+
+  fittingsCatalogTaxonomyEnsured = true;
+};
+
+const ARCHIE_FITTINGS_MANUFACTURER = "Archie";
+
+/** Door factories → Archie (only rows missing in door_factory_fitting_brands). */
+const ensureArchieDoorFactoryFittingBrandDefaults = async () => {
+  await ensureDoorFactoryFittingBrandTables();
+  const doorFactories = [
+    "Аэлита",
+    "Браво",
+    "Двери Регионов",
+    "Убертюре",
+    "Профиль Дорс",
+    "Профильдорс",
+  ];
+  for (const doorManufacturerName of doorFactories) {
+    await query(
+      `
+      INSERT INTO door_factory_fitting_brands(door_manufacturer_name, fittings_manufacturer_name)
+      SELECT $1, $2
+      WHERE NOT EXISTS (
+        SELECT 1 FROM door_factory_fitting_brands
+        WHERE LOWER(TRIM(door_manufacturer_name)) = LOWER(TRIM($1))
+      )
+      `,
+      [doorManufacturerName, ARCHIE_FITTINGS_MANUFACTURER],
+    );
+  }
+};
+
 const addCheckConstraintIfMissing = async (tableName, constraintName, checkSql) => {
   await query(
     `
@@ -1295,6 +1458,8 @@ module.exports = {
   ensureManufacturerIdAttribute,
   removeManufacturerSkuAttribute,
   ensureDoorFactoryFittingBrandTables,
+  ensureFittingsCatalogTaxonomy,
+  ensureArchieDoorFactoryFittingBrandDefaults,
   ensureInteriorInstallTables,
   ensureConfiguratorTables,
 };

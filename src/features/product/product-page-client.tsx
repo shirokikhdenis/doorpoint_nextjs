@@ -395,6 +395,7 @@ export function ProductPageClient({ params, initialProduct }: ProductPageClientP
         <ProductSuggestedHandles
           handles={product.suggestedHandles ?? []}
           cardsPerRow={product.suggestedHandlesCardsPerRow}
+          hardwareKit={product.hardwareKit}
         />
         <ProductRelatedCollectionDoors
           relatedCollectionDoors={product.relatedCollectionDoors}

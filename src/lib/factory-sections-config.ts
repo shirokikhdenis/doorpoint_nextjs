@@ -30,6 +30,6 @@ export const FACTORY_SECTIONS: readonly FactorySectionConfig[] = [
     title: "Фурнитура",
     catalogPageSlug: CATALOG_PAGE_SLUG.fittings,
     categoryRootSlug: "fittings",
-    manufacturers: ["Addenbau", "Bussare", "Morelli"],
+    manufacturers: ["Addenbau", "Archie", "Bussare", "Morelli"],
   },
 ] as const;

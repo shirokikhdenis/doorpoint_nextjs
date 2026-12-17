@@ -33,6 +33,9 @@ const DEFAULT_STOREFRONT_SETTINGS = {
   homePortfolioCardsPerRow: 4,
   factoryCardsPerRow: 2,
   homePromoCards: DEFAULT_HOME_PROMO_CARDS,
+  hardwareKitEnabled: true,
+  butterflyHingesPerDoor: 2,
+  hiddenHingesPerDoor: 2,
 };
 
 const PROMO_ICONS = new Set(["price", "catalog", "measure"]);
@@ -47,6 +50,12 @@ const clampFactoryCardsPerRow = (value, fallback) => {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(3, Math.max(2, Math.round(n)));
+};
+
+const clampHingesPerDoor = (value, fallback) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(6, Math.max(1, Math.round(n)));
 };
 
 const asBoolean = (value, fallback) => (value === undefined ? fallback : value === true);
@@ -126,6 +135,18 @@ const normalizeStorefrontSettings = (payload) => ({
   ),
   homePromoCards: normalizeHomePromoCards(
     payload?.homePromoCards ?? DEFAULT_STOREFRONT_SETTINGS.homePromoCards,
+  ),
+  hardwareKitEnabled: asBoolean(
+    payload?.hardwareKitEnabled,
+    DEFAULT_STOREFRONT_SETTINGS.hardwareKitEnabled,
+  ),
+  butterflyHingesPerDoor: clampHingesPerDoor(
+    payload?.butterflyHingesPerDoor,
+    DEFAULT_STOREFRONT_SETTINGS.butterflyHingesPerDoor,
+  ),
+  hiddenHingesPerDoor: clampHingesPerDoor(
+    payload?.hiddenHingesPerDoor,
+    DEFAULT_STOREFRONT_SETTINGS.hiddenHingesPerDoor,
   ),
 });
 

@@ -342,6 +342,15 @@ const attachInteriorDoorExtras = async (product, settings) => {
   return {
     ...product,
     suggestedHandles,
+    ...(settings?.hardwareKitEnabled
+      ? {
+          hardwareKit: {
+            enabled: true,
+            butterflyHingesPerDoor: settings.butterflyHingesPerDoor,
+            hiddenHingesPerDoor: settings.hiddenHingesPerDoor,
+          },
+        }
+      : {}),
     ...(relatedCollectionDoors ? { relatedCollectionDoors } : {}),
     ...(finishOptions ? { finishOptions } : {}),
     ...(hardwareServiceOptions ? { hardwareServiceOptions } : {}),

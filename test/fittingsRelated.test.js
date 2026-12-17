@@ -2,7 +2,9 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   RELATED_FITTING_SLOTS,
+  HARDWARE_KIT_SLOTS,
   MAGNETIC_LATCH_LOCK_TYPE,
+  HIDDEN_HINGE_TYPE,
   FLUSH_HINGE_TYPE,
   BUTTERFLY_HINGE_TYPE,
   LIMITER_MAX_PRICE,
@@ -44,6 +46,20 @@ test("RELATED_FITTING_SLOTS uses expected subcategories and type filters", () =>
   assert.equal(limiter.subcategorySlug, "ограничители");
   assert.equal(limiter.maxPrice, LIMITER_MAX_PRICE);
   assert.equal(shootbolt.subcategorySlug, "шпингалеты");
+});
+
+test("HARDWARE_KIT_SLOTS adds hidden hinges without changing the handle page order", () => {
+  assert.deepEqual(
+    HARDWARE_KIT_SLOTS.map((slot) => slot.group),
+    ["magnetic_latch", "fixator", "butterfly_hinge", "hidden_hinge"],
+  );
+  const hidden = HARDWARE_KIT_SLOTS.find((slot) => slot.group === "hidden_hinge");
+  assert.equal(hidden.subcategorySlug, "петли");
+  assert.equal(hidden.typeMatch?.value, HIDDEN_HINGE_TYPE);
+  assert.equal(
+    RELATED_FITTING_SLOTS.some((slot) => slot.group === "hidden_hinge"),
+    false,
+  );
 });
 
 test("isFittingsHandle matches fittings root and handles subcategory only", () => {

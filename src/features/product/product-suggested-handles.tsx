@@ -8,8 +8,9 @@ import {
   catalogCardAllowsHover,
   CatalogProductCard,
 } from "@/features/catalog/catalog-product-card";
+import { ProductHardwareKit } from "@/features/product/product-hardware-kit";
 import { useCart } from "@/lib/client/use-cart";
-import type { ProductCard } from "@/lib/client/normalizers";
+import type { ProductCard, ProductData } from "@/lib/client/normalizers";
 import { CATALOG_PAGE_SLUG } from "@/lib/catalog-page-slugs";
 import { buildCatalogPublicHrefFromFlat } from "@/lib/catalog-url";
 
@@ -20,11 +21,19 @@ const HANDLES_CATALOG_HREF = buildCatalogPublicHrefFromFlat(CATALOG_PAGE_SLUG.fi
 type ProductSuggestedHandlesProps = {
   handles: ProductCard[];
   cardsPerRow?: number;
+  hardwareKit?: ProductData["hardwareKit"];
 };
 
-export function ProductSuggestedHandles({ handles, cardsPerRow }: ProductSuggestedHandlesProps) {
+export function ProductSuggestedHandles({
+  handles,
+  cardsPerRow,
+  hardwareKit,
+}: ProductSuggestedHandlesProps) {
   const { addItem } = useCart();
   const [hoveredProductId, setHoveredProductId] = useState<number | null>(null);
+  const [kitOpen, setKitOpen] = useState(false);
+  const [selectedHandleId, setSelectedHandleId] = useState<number | null>(null);
+  const kitEnabled = hardwareKit?.enabled === true;
 
   if (handles.length === 0) return null;
 
@@ -54,10 +63,28 @@ export function ProductSuggestedHandles({ handles, cardsPerRow }: ProductSuggest
               onNavigateToProduct={() => {}}
               onAddToCart={(activeItem) => addItem(buildCatalogCartItem(activeItem))}
               imageHeight="compact"
+              kitSelectedId={kitEnabled ? selectedHandleId : null}
+              onSelectForKit={
+                kitEnabled
+                  ? (activeItem) => {
+                      setSelectedHandleId(activeItem.id);
+                      setKitOpen(true);
+                    }
+                  : undefined
+              }
             />
           );
         })}
       </div>
+      {kitEnabled && hardwareKit ? (
+        <ProductHardwareKit
+          open={kitOpen}
+          onOpenChange={setKitOpen}
+          selectedHandleId={selectedHandleId}
+          butterflyHingesPerDoor={hardwareKit.butterflyHingesPerDoor}
+          hiddenHingesPerDoor={hardwareKit.hiddenHingesPerDoor}
+        />
+      ) : null}
     </section>
   );
 }

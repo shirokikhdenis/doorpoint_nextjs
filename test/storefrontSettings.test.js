@@ -22,6 +22,16 @@ test("normalizeStorefrontSettings defaults showCatalogManufacturerTree to true",
   );
 });
 
+test("normalizeStorefrontSettings defaults hardware kit and clamps hinges per door", () => {
+  const defaults = normalizeStorefrontSettings({});
+  assert.equal(defaults.hardwareKitEnabled, true);
+  assert.equal(defaults.butterflyHingesPerDoor, 2);
+  assert.equal(defaults.hiddenHingesPerDoor, 2);
+  assert.equal(normalizeStorefrontSettings({ hardwareKitEnabled: false }).hardwareKitEnabled, false);
+  assert.equal(normalizeStorefrontSettings({ butterflyHingesPerDoor: 0 }).butterflyHingesPerDoor, 1);
+  assert.equal(normalizeStorefrontSettings({ hiddenHingesPerDoor: 9 }).hiddenHingesPerDoor, 6);
+});
+
 test("normalizeStorefrontSettings clamps factory columns to 2–3", () => {
   assert.equal(normalizeStorefrontSettings({ factoryCardsPerRow: 1 }).factoryCardsPerRow, 2);
   assert.equal(normalizeStorefrontSettings({ factoryCardsPerRow: 3 }).factoryCardsPerRow, 3);

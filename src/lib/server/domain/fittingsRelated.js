@@ -1,4 +1,5 @@
 const { query } = require("../db/postgres");
+const attributeRepository = require("../repositories/attributeRepository");
 const { normalizeAttrNameKey } = require("./attributeSemantics");
 
 const FITTINGS_ROOT_SLUG = "fittings";
@@ -26,6 +27,7 @@ const ATTR_NAME_KEYS = {
 const MAGNETIC_LATCH_LOCK_TYPE = "Сантехническая магнитная";
 const FLUSH_HINGE_TYPE = "Врезная универсальная";
 const BUTTERFLY_HINGE_TYPE = "Бабочка";
+const HIDDEN_HINGE_TYPE = "Скрытого монтажа";
 
 /** Максимальная цена ограничителя в блоке сопутствующей фурнитуры (руб.). */
 const LIMITER_MAX_PRICE = 1000;
@@ -78,6 +80,19 @@ const RELATED_FITTING_SLOTS = [
     colorMatch: "shade",
   },
 ];
+
+/** Слоты комплекта на карточке двери. Скрытые петли в блок сопутствующих на ручке не входят. */
+const HARDWARE_KIT_SLOTS = [
+  RELATED_FITTING_SLOTS.find((slot) => slot.group === "magnetic_latch"),
+  RELATED_FITTING_SLOTS.find((slot) => slot.group === "fixator"),
+  RELATED_FITTING_SLOTS.find((slot) => slot.group === "butterfly_hinge"),
+  {
+    group: "hidden_hinge",
+    subcategorySlug: HINGES_SUBCATEGORY_SLUG,
+    colorMatch: "shade",
+    typeMatch: { code: ATTR_CODES.hingeType, value: HIDDEN_HINGE_TYPE },
+  },
+].filter(Boolean);
 
 const productImageSubquery = `
   COALESCE(
@@ -265,15 +280,127 @@ const loadRelatedFittingsForHandle = async ({ productId, productAttrs, taxonomy,
   return { items };
 };
 
+const taxonomyFromRow = (row) => {
+  if (row.parentSlug) {
+    return { categorySlug: row.parentSlug, subcategorySlug: row.categorySlug };
+  }
+  return { categorySlug: row.categorySlug, subcategorySlug: null };
+};
+
+const loadHandleRow = async (productId) => {
+  const res = await query(
+    `
+    SELECT
+      p.id,
+      p.sku,
+      p.slug,
+      p.name,
+      p.price,
+      p.attrs,
+      ${productImageSubquery} AS image,
+      c.slug AS "categorySlug",
+      parent.slug AS "parentSlug"
+    FROM products p
+    ${taxonomyJoin}
+    WHERE p.id = $1 AND p.is_active = TRUE
+    LIMIT 1
+    `,
+    [productId],
+  );
+  return res.rows[0] || null;
+};
+
+const loadHardwareKitParts = async ({ productId, productAttrs, taxonomy, attrDefs }) => {
+  const empty = {
+    magneticLatch: null,
+    fixator: null,
+    butterflyHinge: null,
+    hiddenHinge: null,
+  };
+  if (!isFittingsHandle(taxonomy)) return empty;
+
+  const codes = resolveAttrCodes(attrDefs);
+  const manufacturer = readAttrValue(productAttrs, codes.manufacturer);
+  if (!manufacturer) return empty;
+
+  const colorArticle = readAttrValue(productAttrs, codes.colorArticle);
+  const shade = readAttrValue(productAttrs, codes.shade);
+  const rosette = readAttrValue(productAttrs, codes.rosette);
+  const excludeIds = [productId];
+  const byGroup = {};
+
+  for (const slot of HARDWARE_KIT_SLOTS) {
+    const matchFields = buildSlotMatchFields(
+      slot,
+      codes,
+      manufacturer,
+      colorArticle,
+      shade,
+      rosette,
+    );
+    const found = await fetchFirstInSubcategory({
+      productId,
+      subcategorySlug: slot.subcategorySlug,
+      matchFields,
+      excludeIds,
+      group: slot.group,
+      maxPrice: slot.maxPrice,
+    });
+    byGroup[slot.group] = found[0] || null;
+    if (found[0]) excludeIds.push(found[0].id);
+  }
+
+  return {
+    magneticLatch: byGroup.magnetic_latch || null,
+    fixator: byGroup.fixator || null,
+    butterflyHinge: byGroup.butterfly_hinge || null,
+    hiddenHinge: byGroup.hidden_hinge || null,
+  };
+};
+
+const loadHardwareKitByHandleId = async (productId) => {
+  const numericId = Number(productId);
+  if (!Number.isInteger(numericId) || numericId <= 0) return null;
+
+  const row = await loadHandleRow(numericId);
+  if (!row) return null;
+
+  const taxonomy = taxonomyFromRow(row);
+  if (!isFittingsHandle(taxonomy)) return null;
+
+  const attrDefs = await attributeRepository.listAttributes();
+  const parts = await loadHardwareKitParts({
+    productId: numericId,
+    productAttrs: row.attrs && typeof row.attrs === "object" ? row.attrs : {},
+    taxonomy,
+    attrDefs,
+  });
+
+  return {
+    handle: {
+      id: Number(row.id),
+      sku: row.sku,
+      slug: row.slug || null,
+      name: row.name,
+      price: Number(row.price) || 0,
+      image: row.image || "",
+    },
+    ...parts,
+  };
+};
+
 module.exports = {
   FITTINGS_ROOT_SLUG,
   HANDLES_SUBCATEGORY_SLUG,
   RELATED_FITTING_SLOTS,
+  HARDWARE_KIT_SLOTS,
   MAGNETIC_LATCH_LOCK_TYPE,
   FLUSH_HINGE_TYPE,
   BUTTERFLY_HINGE_TYPE,
+  HIDDEN_HINGE_TYPE,
   LIMITER_MAX_PRICE,
   loadRelatedFittingsForHandle,
+  loadHardwareKitByHandleId,
   isFittingsHandle,
   buildSlotMatchFields,
   resolveAttrCodes,

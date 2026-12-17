@@ -25,6 +25,8 @@ type CatalogProductCardProps = {
   onNavigateToProduct: () => void;
   onAddToCart: (item: ProductCard) => void;
   imageHeight?: CatalogCardImageHeight;
+  kitSelectedId?: number | null;
+  onSelectForKit?: (item: ProductCard) => void;
 };
 
 export function catalogCardAllowsHover(item: ProductCard) {
@@ -76,6 +78,8 @@ export function CatalogProductCard({
   onNavigateToProduct,
   onAddToCart,
   imageHeight,
+  kitSelectedId,
+  onSelectForKit,
 }: CatalogProductCardProps) {
   const [selectedColorId, setSelectedColorId] = useState<number | null>(item.id);
   const [cardHovered, setCardHovered] = useState(false);
@@ -100,11 +104,22 @@ export function CatalogProductCard({
   const href = productHref(card);
   const showColorSwatches = colorOptions.length > 1;
   const swatchesVisible = showColorSwatches && cardHovered;
+  const kitSelected = kitSelectedId != null && kitSelectedId === card.id;
+  const selectKitColor = (optionId: number) => {
+    setSelectedColorId(optionId);
+    if (!onSelectForKit || kitSelectedId == null) return;
+    const family = new Set([item.id, ...colorOptions.map((option) => option.id)]);
+    if (!family.has(kitSelectedId)) return;
+    onSelectForKit(resolveActiveCard(item, optionId).card);
+  };
 
   return (
     <article
       data-testid="catalog-product-card"
-      className="group flex h-full flex-col rounded-lg bg-white p-2 shadow-md transition-shadow duration-150 hover:shadow-lg"
+      className={cn(
+        "group flex h-full flex-col rounded-lg bg-white p-2 shadow-md transition-shadow duration-150 hover:shadow-lg",
+        kitSelected && "ring-2 ring-brand",
+      )}
       onMouseEnter={() => {
         setCardHovered(true);
         onMouseEnter();
@@ -171,7 +186,7 @@ export function CatalogProductCard({
                   onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
-                    setSelectedColorId(option.id);
+                    selectKitColor(option.id);
                   }}
                 >
                   {swatch ? (
@@ -202,6 +217,20 @@ export function CatalogProductCard({
           className="mt-2"
         />
       </CatalogProductLink>
+      {onSelectForKit ? (
+        <button
+          type="button"
+          className={cn(
+            "mt-2 rounded-md border px-3 py-1.5 text-sm font-medium transition",
+            kitSelected
+              ? "border-brand bg-brand text-white"
+              : "border-zinc-300 bg-white text-zinc-800 hover:border-brand hover:text-brand",
+          )}
+          onClick={() => onSelectForKit(card)}
+        >
+          {kitSelected ? "В комплекте" : "В комплект"}
+        </button>
+      ) : null}
     </article>
   );
 }

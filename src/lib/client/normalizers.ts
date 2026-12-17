@@ -270,6 +270,11 @@ export type ProductData = {
   collectionDoorsCardsPerRow?: number;
   suggestedHandlesCardsPerRow?: number;
   subcategoryDoorsCardsPerRow?: number;
+  hardwareKit?: {
+    enabled: boolean;
+    butterflyHingesPerDoor: number;
+    hiddenHingesPerDoor: number;
+  };
   doorOfWeek?: {
     isActive: boolean;
     discountPercent: number;
@@ -307,6 +312,23 @@ const asArray = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[
 const optionalPositiveInt = (value: unknown): number | undefined => {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+};
+
+const clampHingesPerDoor = (value: unknown) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 2;
+  return Math.min(6, Math.max(1, Math.round(n)));
+};
+
+const normalizeHardwareKit = (value: unknown) => {
+  if (!value || typeof value !== "object") return undefined;
+  const row = value as Record<string, unknown>;
+  if (row.enabled !== true) return undefined;
+  return {
+    enabled: true as const,
+    butterflyHingesPerDoor: clampHingesPerDoor(row.butterflyHingesPerDoor),
+    hiddenHingesPerDoor: clampHingesPerDoor(row.hiddenHingesPerDoor),
+  };
 };
 
 export const normalizeCatalogPages = (value: unknown): CatalogPageItem[] =>
@@ -752,6 +774,7 @@ export const normalizeProductData = (value: unknown): ProductData => {
     collectionDoorsCardsPerRow: optionalPositiveInt(source.collectionDoorsCardsPerRow),
     suggestedHandlesCardsPerRow: optionalPositiveInt(source.suggestedHandlesCardsPerRow),
     subcategoryDoorsCardsPerRow: optionalPositiveInt(source.subcategoryDoorsCardsPerRow),
+    hardwareKit: normalizeHardwareKit(source.hardwareKit),
     doorOfWeek:
       source.doorOfWeek && typeof source.doorOfWeek === "object"
         ? {
